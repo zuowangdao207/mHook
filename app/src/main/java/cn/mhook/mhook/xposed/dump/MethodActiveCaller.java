@@ -34,11 +34,14 @@ public class MethodActiveCaller {
             j2++;
             String strDescToName = descToName(str);
             if (strDescToName != null && !skipPkg(strDescToName)) {
+                Class<?> loaded;
                 try {
-                    cls = Class.forName(strDescToName, true, classLoader);
+                    loaded = Class.forName(strDescToName, true, classLoader);
                 } catch (Throwable unused) {
+                    loaded = null;
                 }
-                if (!cls.isInterface()) {
+                if (loaded != null && !loaded.isInterface()) {
+                    cls = loaded;
                     i2++;
                     iInvokeCallables += invokeCallables(cls, newInstanceSafe(cls));
                     if (file != null && (i2 & 7) == 0) {
