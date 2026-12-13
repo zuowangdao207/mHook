@@ -162,8 +162,8 @@ public final class DexMerger {
                     }
                     pool.internClass(def);
                     volClasses++;
-                    volMethods += def.getDirectMethods().size() + def.getVirtualMethods().size();
-                    volFields += def.getStaticFields().size() + def.getInstanceFields().size();
+                    volMethods += countIterable(def.getDirectMethods()) + countIterable(def.getVirtualMethods());
+                    volFields += countIterable(def.getStaticFields()) + countIterable(def.getInstanceFields());
                     written.incrementAndGet();
 
                     if (volClasses >= VOLUME_MAX_CLASSES
@@ -230,6 +230,14 @@ public final class DexMerger {
         say(log, "[合并] 落盘完成：最终 " + volumeFiles.size() + " 个 dex");
         done.set(true);
         return volumeFiles.size();
+    }
+
+    private static int countIterable(Iterable<?> it) {
+        int n = 0;
+        for (Object ignored : it) {
+            n++;
+        }
+        return n;
     }
 
     private static byte[] readAll(File f) throws IOException {

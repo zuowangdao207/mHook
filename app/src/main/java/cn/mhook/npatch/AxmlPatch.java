@@ -1097,7 +1097,7 @@ public class AxmlPatch {
     }
 
     private static byte[] ensureResourceMapEntry(byte[] bArr, int i, int i2) {
-        int i3;
+        int i3 = 0;
         int u32;
         int i4 = 8;
         while (true) {
