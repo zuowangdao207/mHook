@@ -23,7 +23,7 @@ import cn.mhook.activity.ThanksActivity;import cn.mhook.activity.SandboxDumpActi
 import cn.mhook.activity.RootlessDumpActivity;
 import cn.mhook.activity.ai.AiActivity;
 import cn.mhook.activity.appxw.AppXWActivity;
-import cn.mhook.activity.DeShellActivity;
+import cn.mhook.activity.RootlessDumpActivity;
 import cn.mhook.activity.dump.DumpActivity;
 import cn.mhook.activity.hook.HookActivity;
 import cn.mhook.activity.mkfix.MKFixActivity;
@@ -138,7 +138,7 @@ public class HomePageBuilder {
                     @Override public void onClick(View v) {
                     // 加固强度检测需授权（离线一机一码）
                     if (cn.mhook.license.LicenseManager.isActivated(context)) {
-                        RxActivityTool.skipActivity(context, DeShellActivity.class);
+                        RxActivityTool.skipActivity(context, RootlessDumpActivity.class);
                     } else {
                         cn.mhook.widget.GlassToast.warning(context, "该功能需要授权");
                         RxActivityTool.skipActivity(context, cn.mhook.license.LicenseActivity.class);
