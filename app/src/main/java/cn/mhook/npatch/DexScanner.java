@@ -44,7 +44,7 @@ public class DexScanner {
     }
 
     public static String pickRealApplication(List<String[]> list, String str, String str2) {
-        int i;
+        int i = 9999;
         String[] strArr = null;
         if (list == null || list.isEmpty()) {
             return null;

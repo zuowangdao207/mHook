@@ -5,7 +5,7 @@ import android.util.Log;
 import java.io.File;
 import java.io.FileInputStream;
 
-import top.niunaijun.blackbox.core.NativeCore;
+
 
 /**
  * Thread name disguise: periodically scan /proc/self/task comm entries and
@@ -43,7 +43,7 @@ public class ThreadHider {
                                     if (isSuspicious(comm)) {
                                         String nn = POOL[idx % POOL.length];
                                         idx++;
-                                        NativeCore.setThreadName(Integer.parseInt(tid), nn);
+                                        cn.mhook.mhook.xposed.dump.NativeCore.setThreadName(Integer.parseInt(tid), nn);
                                     }
                                 } catch (Throwable ignored) {
                                 }
