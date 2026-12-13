@@ -133,8 +133,8 @@ public class DexScanner {
     }
 
     public static List<String[]> findApplicationHierarchy(List<File> list) throws IOException {
-        HashMap map = new HashMap();
-        HashMap map2 = new HashMap();
+        HashMap<String, String> map = new HashMap<>();
+        HashMap<String, Integer> map2 = new HashMap<>();
         Iterator<File> it = list.iterator();
         int i = 0;
         while (it.hasNext()) {

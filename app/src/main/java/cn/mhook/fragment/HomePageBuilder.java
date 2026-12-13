@@ -136,14 +136,8 @@ public class HomePageBuilder {
                         }));
                 list.add(new GlassItem("加固强度检测", "选APK自动加固检测+免root动态分析重打包+签名强度检测", R.drawable.ic_fix, blue, "脱修", orange, GlassItem.TYPE_NAV, new View.OnClickListener() {
                     @Override public void onClick(View v) {
-                    // 加固强度检测需授权（离线一机一码）
-                    if (cn.mhook.license.LicenseManager.isActivated(context)) {
                         RxActivityTool.skipActivity(context, RootlessDumpActivity.class);
-                    } else {
-                        cn.mhook.widget.GlassToast.warning(context, "该功能需要授权");
-                        RxActivityTool.skipActivity(context, cn.mhook.license.LicenseActivity.class);
                     }
-                }
                 }));
                 list.add(new GlassItem("应用保护", "多档位加固：混淆 / 抽取 / VMP / 反调试 / 自校验，支持自有签名",
                         R.drawable.ic_shield, violet, "加固", orange, GlassItem.TYPE_NAV, new View.OnClickListener() {
@@ -173,10 +167,6 @@ public class HomePageBuilder {
                 list.add(new GlassItem("重打包分析", "NPatch注入动态分析模块并重签名，安装运行即自动动态分析",
                         R.drawable.ic_sandbox, orange, "免root", orange, GlassItem.TYPE_NAV, new View.OnClickListener() {
                             @Override public void onClick(View v) { RxActivityTool.skipActivity(context, RootlessDumpActivity.class); }
-                        }));
-                list.add(new GlassItem("签名强度检测", "选APK选模式签名强度检测并重签名，输出Download/mhook_dump",
-                        R.drawable.ic_shield, cyan, "免root", cyan, GlassItem.TYPE_NAV, new View.OnClickListener() {
-                            @Override public void onClick(View v) { RxActivityTool.skipActivity(context, cn.mhook.activity.SignBypassActivity.class); }
                         }));
                 break;
         }
