@@ -105,11 +105,11 @@ public final class DexMerger {
             }
         });
         final long jCurrentTimeMillis = System.currentTimeMillis();
-        final ?? atomicBoolean = new AtomicBoolean(false);
+        final AtomicBoolean atomicBoolean = new AtomicBoolean(false);
         final AtomicInteger atomicInteger = new AtomicInteger();
         final AtomicInteger atomicInteger2 = new AtomicInteger();
         final AtomicInteger atomicInteger3 = new AtomicInteger();
-        final ?? atomicInteger4 = new AtomicInteger(0);
+        final AtomicInteger atomicInteger4 = new AtomicInteger(0);
         say(log2, "共 " + arrayList3.size() + " 个 dex 待处理（流式合并，内存受限），开始检测去重 + 合并...");
         Thread thread = new Thread(new Runnable() { // from class: cn.mhook.npatch.DexMerger.2
             @Override // java.lang.Runnable
@@ -152,7 +152,7 @@ public final class DexMerger {
             int i8 = 0;
             int i9 = 0;
             int i10 = 0;
-            ?? r11 = arrayList5;
+            ArrayList r11 = arrayList5;
             int iFlushVolume = 0;
             while (it.hasNext()) {
                 try {
