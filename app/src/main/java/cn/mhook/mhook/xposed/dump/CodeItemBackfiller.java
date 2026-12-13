@@ -112,23 +112,28 @@ public class CodeItemBackfiller {
 
     private static int backfillMethod(byte[] bArr, int i, int i2, Map<Integer, Long> map) {
         int iLe32;
-        int i3;
-        int i4;
         if (i2 > 0) {
             int i5 = i2 + 16;
             try {
                 if (i5 > bArr.length || (iLe32 = le32(bArr, i2 + 12)) <= 0) {
                     return 0;
                 }
-                for (0; i3 < iLe32; i3 + 1) {
+                int i3 = 0;
+                while (i3 < iLe32) {
                     int i6 = (i3 * 2) + i5;
-                    i3 = (i6 + 2 <= bArr.length && bArr[i6] == 0 && bArr[i6 + 1] == 0) ? i3 + 1 : 0;
+                    if (!(i6 + 2 <= bArr.length && bArr[i6] == 0 && bArr[i6 + 1] == 0)) {
+                        break;
+                    }
+                    i3++;
+                }
+                if (i3 < iLe32) {
                     return 0;
                 }
                 Long l = map.get(Integer.valueOf(i));
                 if (l != null && l.longValue() != 0) {
                     long jLongValue = l.longValue();
-                    if (isReadable(jLongValue, 16) && (i4 = readInt(12 + jLongValue)) > 0 && i4 <= iLe32) {
+                    int i4 = isReadable(jLongValue, 16) ? readInt(12 + jLongValue) : 0;
+                    if (i4 > 0 && i4 <= iLe32) {
                         long j = jLongValue + 16;
                         if (!isReadable(j, i4 * 2)) {
                             return 0;
