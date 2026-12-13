@@ -35,13 +35,12 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
-
       - name: Install SDK components & NDK 27.0.12077973
         run: |
-          sdkmanager --install "platform-tools" "platforms;android-36" "build-tools;36.1.0" "ndk;27.0.12077973"
-          yes | sdkmanager --licenses || true
+          export ANDROID_HOME=/usr/local/lib/android/sdk
+          SDKM=$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager
+          yes | $SDKM --licenses > /dev/null || true
+          $SDKM --install "platform-tools" "platforms;android-36" "build-tools;36.1.0" "ndk;27.0.12077973"
 
       - name: Patch Bcore abiFilters -> arm64-v8a only
         run: |
