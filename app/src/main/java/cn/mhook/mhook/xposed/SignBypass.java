@@ -255,7 +255,12 @@ public class SignBypass {
         for (Field field : obj.getClass().getDeclaredFields()) {
             if (ResTableEntry.NAME_value.equals(field.getName())) {
                 field.setAccessible(true);
-                Object obj2 = field.get(obj);
+                Object obj2;
+                try {
+                    obj2 = field.get(obj);
+                } catch (Throwable unused3) {
+                    return false;
+                }
                 if (obj2 instanceof Long) {
                     return (((Long) obj2).longValue() & j) != 0;
                 }
