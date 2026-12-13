@@ -18,7 +18,7 @@ import cn.mhook.mhook.xposed.fix.SystemClassLoaderAdder;
 import cn.mhook.mhook.xposed.res_fix.TinkerResourceLoader;
 import cn.mhook.mhook.xposed.utils.H;
 import de.robv.android.xposed.XC_MethodHook;
-import me.weishu.reflection.Reflection;
+import cn.mhook.weishu.Reflection;
 
 import static cn.mhook.mhook.xposed.utils.mHookCfg.fixDir;
 import static de.robv.android.xposed.XposedHelpers.findAndHookMethod;

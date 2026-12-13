@@ -1,4 +1,4 @@
-package me.weishu.reflection;
+package cn.mhook.weishu;
 
 import android.content.Context;
 import android.text.TextUtils;
@@ -11,7 +11,7 @@ import java.lang.reflect.Method;
 import dalvik.system.DexFile;
 
 import static android.os.Build.VERSION.SDK_INT;
-import static me.weishu.reflection.BootstrapClass.exemptAll;
+import static cn.mhook.weishu.BootstrapClass.exemptAll;
 
 /**
  * @author weishu
@@ -67,7 +67,7 @@ public class Reflection {
             DexFile dexFile = new DexFile(code);
             // This class is hardcoded in the dex, Don't use BootstrapClass.class to reference it
             // it maybe obfuscated!!
-            Class<?> bootstrapClass = dexFile.loadClass("me.weishu.reflection.BootstrapClass", null);
+            Class<?> bootstrapClass = dexFile.loadClass("cn.mhook.weishu.BootstrapClass", null);
             Method exemptAll = bootstrapClass.getDeclaredMethod("exemptAll");
             return (boolean) exemptAll.invoke(null);
         } catch (Throwable e) {
