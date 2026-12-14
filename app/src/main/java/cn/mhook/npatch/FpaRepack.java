@@ -38,6 +38,7 @@ public final class FpaRepack {
     public static final String ORIG_ASSET = "assets/mhook_sigforge/o.dat";
     public static final String SO_ASSET = "assets/mhook_sigforge/fpacore.so";
     public static final String PROVIDER = "cn.mhook.sigforge.SigForgeProvider";
+    public static final String FACTORY = "cn.mhook.sigforge.SigForgeFactory";
     private static final String DEX_ASSET = "sigforge.dex";
 
     public static class Result {
@@ -93,14 +94,23 @@ public final class FpaRepack {
         }
         log.append("sigforge.dex ").append(forgeDex.length / 1024).append(" KB\n");
 
-        // 4 清单注入 Provider
-        step(cb, log, "4/6 注入 Provider", PROVIDER);
+        // 4 清单注入：appComponentFactory（早期）+ Provider（兜底）
+        step(cb, log, "4/6 注入早期入口", FACTORY);
         byte[] manifest = readManifest(target);
         if (manifest == null) throw new Exception("读取 AndroidManifest.xml 失败");
+        String origFactory = "";
+        try {
+            origFactory = AxmlLib.getAppComponentFactory(manifest);
+            if (origFactory == null) origFactory = "";
+        } catch (Throwable ignored) {
+        }
         String auth = pkg + ".mhook.sigforge";
         try {
+            manifest = AxmlLib.setAppComponentFactory(manifest, FACTORY);
+            log.append("appComponentFactory → ").append(FACTORY)
+               .append("（原值：").append(origFactory.isEmpty() ? "无" : origFactory).append("）\n");
             manifest = AxmlLib.addProvider(manifest, PROVIDER, auth, false);
-            log.append("已注册 provider authorities=").append(auth).append('\n');
+            log.append("兜底 provider authorities=").append(auth).append('\n');
         } catch (Throwable t) {
             throw new Exception("清单注入失败：" + t);
         }
@@ -108,7 +118,7 @@ public final class FpaRepack {
         // 5 重打包
         step(cb, log, "5/6 重打包对齐", "原包 + fpacore.so 走流式写入");
         Map<String, byte[]> assets = new HashMap<>();
-        assets.put(CFG_PATH, (hex + "\n" + pkg + "\n1\n" + target.length() + "\n").getBytes("UTF-8"));
+        assets.put(CFG_PATH, (hex + "\n" + pkg + "\n1\n" + target.length() + "\n" + origFactory + "\n").getBytes("UTF-8"));
         List<byte[]> dexes = new ArrayList<>();
         dexes.add(forgeDex);
 
@@ -121,7 +131,7 @@ public final class FpaRepack {
             log.append("IO 重定向内核 fpacore.so ").append(soTmp.length() / 1024).append(" KB\n");
         } else {
             log.append("警告：mHook 自身没有 lib/arm64-v8a/libfpacore.so，本轮只做 Java 层过签（native 校验过不去）\n");
-            assets.put(CFG_PATH, (hex + "\n" + pkg + "\n0\n").getBytes("UTF-8"));
+            assets.put(CFG_PATH, (hex + "\n" + pkg + "\n0\n0\n" + origFactory + "\n").getBytes("UTF-8"));
             bigFiles.remove(ORIG_ASSET);
         }
         log.append("原包 ").append(target.length() / 1024 / 1024).append(" MB 一并打入 assets（IO 重定向要读它）\n");

@@ -38,14 +38,216 @@ public final class SigForge {
     private static final String SO_ASSET = "mhook_sigforge/fpacore.so";
 
     private static volatile boolean sInstalled = false;
+    private static volatile boolean sEarlyDone = false;
+    private static volatile String sOrigFactory = null;
     private static Signature[] sFake = null;
 
     private SigForge() {
     }
 
+    /**
+     * 极早期入口：由 SigForgeFactory 的静态块调用。
+     * 此刻还没有 Context，靠 reflect ActivityThread.mBoundApplication.appInfo 拿 ApplicationInfo，
+     * 直接从自身 APK 的 zip 里读 assets，不经过 AssetManager。
+     */
+    public static void installEarly() {
+        if (sEarlyDone) return;
+        sEarlyDone = true;
+        try {
+            android.content.pm.ApplicationInfo ai = selfAppInfo();
+            if (ai == null) {
+                Log.w(TAG, "installEarly 拿不到 ApplicationInfo，退回 Provider 路径");
+                return;
+            }
+            String[] cfg = readCfgFromApk(new File(ai.sourceDir));
+            if (cfg == null) {
+                Log.w(TAG, "installEarly 无 cfg，跳过");
+                return;
+            }
+            sOrigFactory = cfg.length > 4 ? cfg[4].trim() : "";
+            String hex = cfg[0];
+            String pkg = cfg.length > 1 ? cfg[1] : "";
+            boolean wantIo = cfg.length > 2 && "1".equals(cfg[2]);
+            long origLen = 0;
+            if (cfg.length > 3) {
+                try { origLen = Long.parseLong(cfg[3].trim()); } catch (Throwable ignored) {}
+            }
+
+            boolean io = wantIo && installIoRedirect(ai, origLen);
+            if (!hex.isEmpty()) {
+                byte[] der = unhex(hex);
+                if (der != null && der.length >= 64) {
+                    sFake = new Signature[]{new Signature(der)};
+                }
+            }
+            boolean cr = sFake != null && hookCreator();
+            installCrashLog(ai);
+            Log.i(TAG, "early " + pkg + " io=" + io + " creator=" + cr
+                    + " origFactory=" + sOrigFactory);
+        } catch (Throwable t) {
+            Log.e(TAG, "installEarly 失败: " + t);
+        }
+    }
+
+    /**
+     * 把未捕获异常写到 cache/fpa/crash.txt，同时 logcat 打一份。
+     * 重打包产物闪退时，用户只要把这一份发回来就能定位，不用整份 logcat。
+     */
+    private static void installCrashLog(final android.content.pm.ApplicationInfo ai) {
+        try {
+            final Thread.UncaughtExceptionHandler prev =
+                    Thread.getDefaultUncaughtExceptionHandler();
+            final File out = new File(ai.dataDir, "cache/fpa/crash.txt");
+            Thread.setDefaultUncaughtExceptionHandler(new Thread.UncaughtExceptionHandler() {
+                @Override
+                public void uncaughtException(Thread t, Throwable e) {
+                    try {
+                        out.getParentFile().mkdirs();
+                        java.io.PrintWriter pw = new java.io.PrintWriter(
+                                new java.io.OutputStreamWriter(new java.io.FileOutputStream(out), "UTF-8"));
+                        pw.println("time=" + new java.util.Date());
+                        pw.println("thread=" + t.getName());
+                        pw.println("pkg=" + ai.packageName + " proc=" + ai.processName);
+                        e.printStackTrace(pw);
+                        pw.close();
+                        Log.e(TAG, "CRASH -> " + out.getAbsolutePath(), e);
+                    } catch (Throwable ignored) {
+                    }
+                    if (prev != null) prev.uncaughtException(t, e);
+                }
+            });
+        } catch (Throwable ignored) {
+        }
+    }
+
+    /** 原 appComponentFactory 类名（可能为空），给 SigForgeFactory 做委托。 */
+    public static String origFactoryName() {
+        return sOrigFactory == null ? "" : sOrigFactory;
+    }
+
+    private static android.content.pm.ApplicationInfo selfAppInfo() {
+        try {
+            Class<?> at = Class.forName("android.app.ActivityThread");
+            Method cur = at.getDeclaredMethod("currentActivityThread");
+            cur.setAccessible(true);
+            Object atm = cur.invoke(null);
+            if (atm == null) return null;
+            Field f = at.getDeclaredField("mBoundApplication");
+            f.setAccessible(true);
+            Object bad = f.get(atm);
+            if (bad == null) return null;
+            Field f2 = bad.getClass().getDeclaredField("appInfo");
+            f2.setAccessible(true);
+            return (android.content.pm.ApplicationInfo) f2.get(bad);
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    private static String[] readCfgFromApk(File apk) {
+        try (java.util.zip.ZipFile zf = new java.util.zip.ZipFile(apk)) {
+            java.util.zip.ZipEntry e = zf.getEntry(CFG);
+            if (e == null) return null;
+            java.io.ByteArrayOutputStream bo = new java.io.ByteArrayOutputStream();
+            try (java.io.InputStream in = zf.getInputStream(e)) {
+                byte[] buf = new byte[8192];
+                int n;
+                while ((n = in.read(buf)) != -1) bo.write(buf, 0, n);
+            }
+            return splitCfg(new String(bo.toByteArray(), "UTF-8").trim());
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    private static void copyFromApk(File apk, String entry, File dst) throws Exception {
+        try (java.util.zip.ZipFile zf = new java.util.zip.ZipFile(apk)) {
+            java.util.zip.ZipEntry e = zf.getEntry(entry);
+            if (e == null) throw new Exception("entry 不存在: " + entry);
+            try (java.io.InputStream in = zf.getInputStream(e);
+                 java.io.FileOutputStream fos = new java.io.FileOutputStream(dst)) {
+                byte[] buf = new byte[65536];
+                int n;
+                while ((n = in.read(buf)) != -1) fos.write(buf, 0, n);
+            }
+        }
+        dst.setReadable(true, false);
+        dst.setExecutable(true, false);
+    }
+
+    private static long apkEntrySize(File apk, String entry) {
+        try (java.util.zip.ZipFile zf = new java.util.zip.ZipFile(apk)) {
+            java.util.zip.ZipEntry e = zf.getEntry(entry);
+            return e == null ? -1 : e.getSize();
+        } catch (Throwable t) {
+            return -1;
+        }
+    }
+
+    private static String[] splitCfg(String s) {
+        if (s.isEmpty()) return null;
+        String[] lines = s.split("\n");
+        String[] out = new String[5];
+        for (int i = 0; i < 5; i++) out[i] = i < lines.length ? lines[i].trim() : "";
+        if (out[2].isEmpty()) out[2] = "0";
+        if (out[3].isEmpty()) out[3] = "0";
+        return out;
+    }
+
+    /** 无 Context 版本的 IO 重定向：ApplicationInfo 里有 sourceDir 和 dataDir 就够。 */
+    private static boolean installIoRedirect(android.content.pm.ApplicationInfo ai, long wantLen) {
+        try {
+            String self = ai.sourceDir;
+            File dir = new File(ai.dataDir, "cache/fpa");
+            if (!dir.exists() && !dir.mkdirs()) return false;
+            File apkFile = new File(self);
+
+            File orig = new File(dir, "o.apk");
+            long want = wantLen > 0 ? wantLen : apkEntrySize(apkFile, ORIG_ASSET);
+            if (want <= 0) return false;
+            if (!orig.exists() || orig.length() != want) copyFromApk(apkFile, ORIG_ASSET, orig);
+            if (orig.length() != want) {
+                Log.w(TAG, "原包落地不完整 " + orig.length() + "/" + want);
+                return false;
+            }
+
+            File so = new File(dir, "libfpacore.so");
+            long soLen = apkEntrySize(apkFile, SO_ASSET);
+            if (soLen <= 0) return false;
+            if (!so.exists() || so.length() != soLen) copyFromApk(apkFile, SO_ASSET, so);
+            System.load(so.getAbsolutePath());
+
+            String target = orig.getAbsolutePath();
+            if (target.length() > self.length()) {
+                Log.w(TAG, "target 比 source 长，放弃 seccomp: " + target.length() + ">" + self.length());
+                return false;
+            }
+            boolean ok = fpa.core.NativeCalls.enable_io_redirect(self, target);
+            Log.i(TAG, "io_redirect " + ok + "\n  src=" + self + "\n  dst=" + target);
+            if (!ok) {
+                fpa.core.NativeCalls.enable_io_redirect_dobby(self, target);
+                Log.i(TAG, "io_redirect 降级 dobby");
+            }
+            return true;
+        } catch (Throwable t) {
+            Log.e(TAG, "installIoRedirect(ai) 失败: " + t);
+            return false;
+        }
+    }
+
     public static void install(Context ctx) {
         if (sInstalled) return;
         sInstalled = true;
+        if (sEarlyDone) {
+            // early 已经装过 IO + Creator，这里只补需要 Context 的 IPackageManager 代理
+            try {
+                boolean b = hookPackageManager(ctx);
+                Log.i(TAG, "late pm=" + b);
+            } catch (Throwable t) {
+                Log.w(TAG, "late pm 失败: " + t);
+            }
+            return;
+        }
         try {
             String[] cfg = readCfg(ctx);
             if (cfg == null) return;
@@ -336,13 +538,7 @@ public final class SigForge {
             int n;
             while ((n = in.read(buf)) != -1) bo.write(buf, 0, n);
             String s = new String(bo.toByteArray(), "UTF-8").trim();
-            if (s.isEmpty()) return null;
-            String[] lines = s.split("\n");
-            String hex = lines.length > 0 ? lines[0].trim() : "";
-            String pkg = lines.length > 1 ? lines[1].trim() : "";
-            String flag = lines.length > 2 ? lines[2].trim() : "0";
-            String size = lines.length > 3 ? lines[3].trim() : "0";
-            return new String[]{hex, pkg, flag, size};
+            return splitCfg(s);
         } catch (Throwable t) {
             return null;
         }
