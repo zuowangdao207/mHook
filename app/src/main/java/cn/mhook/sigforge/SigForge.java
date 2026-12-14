@@ -83,10 +83,20 @@ public final class SigForge {
             }
             boolean cr = sFake != null && hookCreator();
             installCrashLog(ai);
-            Log.i(TAG, "early " + pkg + " io=" + io + " creator=" + cr
-                    + " origFactory=" + sOrigFactory
-                    + " cost=" + (android.os.SystemClock.elapsedRealtime() - t0) + "ms"
-                    + " src=" + ai.sourceDir);
+            String line = "early " + pkg
+                    + "\n  io=" + io + " creator=" + cr
+                    + "\n  origFactory=" + (sOrigFactory == null ? "" : sOrigFactory)
+                    + "\n  cost=" + (android.os.SystemClock.elapsedRealtime() - t0) + "ms"
+                    + "\n  src=" + ai.sourceDir
+                    + "\n  srcLen=" + ai.sourceDir.length()
+                    + "\n  dataDir=" + ai.dataDir
+                    + "\n  nativeLibDir=" + ai.nativeLibraryDir
+                    + "\n  extractNativeLibs=" + ((ai.flags & 0x10000000) != 0)
+                    + "\n  sdk=" + android.os.Build.VERSION.SDK_INT
+                    + "\n  device=" + android.os.Build.MANUFACTURER + " " + android.os.Build.MODEL
+                    + (sIoDetail.isEmpty() ? "" : "\n" + sIoDetail);
+            Log.i(TAG, line);
+            writeBootLog(ai, line);
         } catch (Throwable t) {
             Log.e(TAG, "installEarly 失败: " + t);
         }
@@ -133,6 +143,26 @@ public final class SigForge {
                 }
             });
         } catch (Throwable ignored) {
+        }
+    }
+
+    /**
+     * 把早期安装结果落到 /sdcard/Android/data/<pkg>/files/mhook_boot.txt。
+     * 重打包产物闪退时，用户拷这一个文件回来就能看出问题卡在哪一步，不必抓整份 logcat。
+     */
+    private static void writeBootLog(android.content.pm.ApplicationInfo ai, String text) {
+        try {
+            File dir = new File(android.os.Environment.getExternalStorageDirectory(),
+                    "Android/data/" + ai.packageName + "/files");
+            if (!dir.exists() && !dir.mkdirs()) return;
+            File out = new File(dir, "mhook_boot.txt");
+            java.io.PrintWriter pw = new java.io.PrintWriter(
+                    new java.io.OutputStreamWriter(new java.io.FileOutputStream(out), "UTF-8"));
+            pw.println("time=" + new java.util.Date());
+            pw.println(text);
+            pw.close();
+        } catch (Throwable t) {
+            Log.w(TAG, "writeBootLog 失败: " + t);
         }
     }
 
@@ -226,6 +256,8 @@ public final class SigForge {
     }
 
     /** 无 Context 版本的 IO 重定向：ApplicationInfo 里有 sourceDir 和 dataDir 就够。 */
+    private static String sIoDetail = "";
+
     private static boolean installIoRedirect(android.content.pm.ApplicationInfo ai, long wantLen) {
         try {
             String self = ai.sourceDir;
@@ -268,8 +300,11 @@ public final class SigForge {
                 return false;
             }
             boolean ok = fpa.core.NativeCalls.enable_io_redirect(self, target);
-            Log.i(TAG, "io_redirect " + ok + "\n  src=" + self + "\n  dst=" + target
-                    + "\n  probe=" + probeSelf(self));
+            String probe = probeSelf(self);
+            sIoDetail = "  so=lib src=" + self + "\n  dst=" + target
+                    + "\n  dstLen=" + target.length() + " srcLen=" + self.length()
+                    + "\n  io=" + ok + " probe=" + probe;
+            Log.i(TAG, "io_redirect " + ok + "\n" + sIoDetail);
             if (!ok) {
                 fpa.core.NativeCalls.enable_io_redirect_dobby(self, target);
                 Log.i(TAG, "io_redirect 降级 dobby");
