@@ -45,7 +45,7 @@ jobs:
       - name: Patch Bcore abiFilters -> arm64-v8a only
         run: |
           grep -n "abiFilters" BlackBoxReborn/Bcore/build.gradle
-          grep -n "abiFilters" app/build.gradle
+          grep -n "abiFilters" mHook/app/build.gradle
 
       - name: Generate signing keystore (mhookxiamiban)
         run: |
