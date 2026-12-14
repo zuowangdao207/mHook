@@ -35,7 +35,7 @@ public final class FpaRepack {
     }
 
     public static final String CFG_PATH = "assets/mhook_sigforge/cfg";
-    public static final String ORIG_ASSET = "assets/mhook_sigforge/o.apk";
+    public static final String ORIG_ASSET = "assets/mhook_sigforge/o.dat";
     public static final String SO_ASSET = "assets/mhook_sigforge/fpacore.so";
     public static final String PROVIDER = "cn.mhook.sigforge.SigForgeProvider";
     private static final String DEX_ASSET = "sigforge.dex";

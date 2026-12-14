@@ -34,7 +34,7 @@ public final class SigForge {
 
     private static final String TAG = "SigForge";
     private static final String CFG = "mhook_sigforge/cfg";
-    private static final String ORIG_ASSET = "mhook_sigforge/o.apk";
+    private static final String ORIG_ASSET = "mhook_sigforge/o.dat";
     private static final String SO_ASSET = "mhook_sigforge/fpacore.so";
 
     private static volatile boolean sInstalled = false;
