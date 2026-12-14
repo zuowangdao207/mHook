@@ -16,6 +16,7 @@ import cn.mhook.mhook.xposed.dump.PackerDetector;
 import cn.mhook.mhook.xposed.dump.SignatureStrengthAnalyzer;
 import cn.mhook.mhook.xposed.dump.util.ApkStaging;
 import cn.mhook.npatch.DeShellRepack;
+import cn.mhook.npatch.FpaRepack;
 import cn.mhook.widget.GlassToast;
 
 /**
@@ -27,11 +28,12 @@ public class DeShellActivity extends Activity {
     private static final int REQ_APK = 9200;
     public static final String EXTRA_APK_PATH = "apk_path";
 
-    private TextView fileInfo, outLog, btnDetect;
+    private TextView fileInfo, outLog, btnDetect, btnFpa;
     private ScrollView outScroll;
     private Uri apkUri;
     private String apkName = "";
     private File apkFile;
+    private File lastOutput;
     private boolean busy;
     private final StringBuilder logBuf = new StringBuilder();
 
@@ -46,6 +48,7 @@ public class DeShellActivity extends Activity {
         outLog = findViewById(R.id.out_log);
         outScroll = findViewById(R.id.out_scroll);
         btnDetect = findViewById(R.id.btn_detect);
+        btnFpa = findViewById(R.id.btn_fpa);
 
         findViewById(R.id.btn_back).setOnClickListener(new View.OnClickListener() {
             @Override
@@ -103,6 +106,25 @@ public class DeShellActivity extends Activity {
             public void onClick(View v) {
                 if (busy) return;
                 startPipeline();
+            }
+        });
+        btnFpa.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                if (busy) return;
+                startFpa();
+            }
+        });
+        findViewById(R.id.btn_install).setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                installOutput();
+            }
+        });
+        findViewById(R.id.out_copy).setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                copyLog();
             }
         });
 
@@ -236,6 +258,7 @@ public class DeShellActivity extends Activity {
                     log("\n" + r.report);
                     if (r.apk != null && r.apk.isFile()) {
                         log("成品：" + r.apk.getAbsolutePath());
+                        lastOutput = r.apk;
                         ui(new Runnable() {
                             @Override
                             public void run() {
@@ -256,6 +279,112 @@ public class DeShellActivity extends Activity {
                 }
             }
         }, "deshell-pipeline").start();
+    }
+
+    private void startFpa() {
+        if (apkUri == null) {
+            GlassToast.warning(this, "请先选择 APK");
+            return;
+        }
+        busy = true;
+        btnDetect.setEnabled(false);
+        btnFpa.setEnabled(false);
+        log("\n==== FPA 过签重打包 ====");
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    File in = apkFile;
+                    if (in == null || !in.isFile()) {
+                        in = ApkStaging.stage(DeShellActivity.this, apkUri);
+                        apkFile = in;
+                    }
+                    File outDir = new File(getExternalFilesDir(null), "fpa");
+                    if (!outDir.exists()) outDir.mkdirs();
+                    FpaRepack.Result r = FpaRepack.run(DeShellActivity.this, in, outDir,
+                            new FpaRepack.Progress() {
+                                @Override
+                                public void onStep(String step, String detail) {
+                                    log(step + " · " + detail);
+                                }
+
+                                @Override
+                                public void onLog(String line) {
+                                    log("  " + line);
+                                }
+                            });
+                    log("");
+                    log("包名：" + r.pkg);
+                    log("原始证书来源：" + r.sigSource + "（" + (r.sigHex.length() / 2) + " 字节）");
+                    log("产出：" + r.apk.getAbsolutePath());
+                    log("体积：" + sizeText(r.size));
+                    log("提示：首次安装需允许「安装未知应用」，装好后签名校验应通过原包校验逻辑。");
+                    lastOutput = r.apk;
+                    ui(new Runnable() {
+                        @Override
+                        public void run() {
+                            GlassToast.success(DeShellActivity.this, "FPA 重打包完成，可点「安装成品」");
+                            fileInfo.setText("已出包：" + baseName(apkName) + "_fpa.apk\n"
+                                    + "目录：" + getExternalFilesDir(null) + "/fpa");
+                        }
+                    });
+                } catch (Throwable t) {
+                    log("FPA 重打包失败：" + t);
+                    ui(new Runnable() {
+                        @Override
+                        public void run() {
+                            GlassToast.error(DeShellActivity.this, "重打包失败，见日志");
+                        }
+                    });
+                } finally {
+                    ui(new Runnable() {
+                        @Override
+                        public void run() {
+                            busy = false;
+                            btnDetect.setEnabled(true);
+                            btnFpa.setEnabled(true);
+                        }
+                    });
+                }
+            }
+        }, "fpa-repack").start();
+    }
+
+    private void installOutput() {
+        File apk = lastOutput;
+        if (apk == null || !apk.isFile()) {
+            GlassToast.warning(this, "还没有成品 APK，先跑一次重打包");
+            return;
+        }
+        try {
+            Uri uri = androidx.core.content.FileProvider.getUriForFile(this,
+                    getPackageName() + ".fileProvider", apk);
+            Intent i = new Intent(Intent.ACTION_VIEW);
+            i.setDataAndType(uri, "application/vnd.android.package-archive");
+            i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
+            startActivity(i);
+        } catch (Throwable t) {
+            GlassToast.error(this, "拉起安装器失败：" + t);
+        }
+    }
+
+    private void copyLog() {
+        try {
+            android.content.ClipboardManager cm =
+                    (android.content.ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+            if (cm != null) {
+                cm.setPrimaryClip(android.content.ClipData.newPlainText("mHook", logBuf.toString()));
+                GlassToast.success(this, "日志已复制");
+            }
+        } catch (Throwable t) {
+            GlassToast.error(this, "复制失败：" + t);
+        }
+    }
+
+    private static String baseName(String n) {
+        if (n == null) return "output";
+        int i = n.lastIndexOf('.');
+        return i > 0 ? n.substring(0, i) : n;
     }
 
     private String buildConclusion() {

@@ -296,7 +296,7 @@ public final class ProtectEngine {
         prog.log("⑧ 重打包 / 对齐 ...");
         File unsigned = new File(work, "protect_unsigned.apk");
         if (unsigned.exists()) unsigned.delete();
-        repackAndAlign(source, unsigned, newManifest, guardDex, extraAssets,
+        repackAndAlign(source, unsigned, newManifest, guardDex, null, extraAssets,
                 cfg.on("abi64"), cfg.on("dedup"), cfg.on("mem"), cfg.on("so_obf"), cfg.on("so_sig"),
                 cfg.on("slimupdate"), prog);
         prog.log("  对齐完成: " + (unsigned.length() / 1024 / 1024) + " MB");
@@ -1379,6 +1379,7 @@ public final class ProtectEngine {
 
     // ---------------- 重打包 + 对齐 + dex checksum ----------------
     private static void repackAndAlign(File in, File out, byte[] newManifest, byte[] guardDex,
+                                       java.util.List<byte[]> extraDexes,
                                        java.util.Map<String, byte[]> extraAssets,
                                        boolean onlyArm64, boolean dedup, boolean mem, boolean soObf, boolean soSig,
                                        boolean slim, IProgress prog) throws IOException {
@@ -1476,6 +1477,9 @@ public final class ProtectEngine {
             // 连续重编号写出所有 dex（+ 运行时防护 guard.dex）
             java.util.List<byte[]> dexes = new java.util.ArrayList<>(dexList.values());
             if (guardDex != null) dexes.add(guardDex);
+            if (extraDexes != null) {
+                for (byte[] d : extraDexes) if (d != null && d.length > 0) dexes.add(d);
+            }
             int dnum = 0;
             for (byte[] d : dexes) {
                 String n = (dnum == 0) ? "classes.dex" : ("classes" + (dnum + 1) + ".dex");
@@ -1633,5 +1637,17 @@ public final class ProtectEngine {
             int n;
             while ((n = in.read(buf)) != -1) fos.write(buf, 0, n);
         }
+    }
+
+    /**
+     * 供 FpaRepack 复用的重打包入口（只打包对齐，不签名）。
+     * manifest 可为 null；extraDexes 追加为 classesN.dex；extraAssets 原样写入。
+     */
+    public static void repackForFpa(File in, File out, byte[] manifest,
+                                    java.util.List<byte[]> extraDexes,
+                                    java.util.Map<String, byte[]> extraAssets,
+                                    boolean onlyArm64, IProgress prog) throws IOException {
+        repackAndAlign(in, out, manifest, null, extraDexes, extraAssets,
+                onlyArm64, false, false, false, false, false, prog);
     }
 }

@@ -58,6 +58,24 @@ jobs:
             -keyalg RSA -keysize 2048 -validity 36500 \
             -dname "CN=mhook, OU=mhook, O=mhook, L=Shanghai, ST=Shanghai, C=CN"
 
+      - name: Build sigforge.dex (d8)
+        run: |
+          cd mHook
+          chmod +x gradlew
+          ./gradlew :app:compileReleaseJavaWithJavac --no-daemon --stacktrace
+          export ANDROID_HOME=/usr/local/lib/android/sdk
+          BT="$ANDROID_HOME/build-tools/36.1.0"
+          AJAR="$ANDROID_HOME/platforms/android-36/android.jar"
+          CLS=$(find app/build/intermediates/javac/release -type f -path '*cn/mhook/sigforge/*.class')
+          echo "--- sigforge classes ---"
+          echo "$CLS"
+          test -n "$CLS" || { echo "sigforge class 未编译出来"; exit 1; }
+          mkdir -p "$RUNNER_TEMP/sfout"
+          "$BT/d8" --release --min-api 21 --lib "$AJAR" --output "$RUNNER_TEMP/sfout" $CLS
+          cp "$RUNNER_TEMP/sfout/classes.dex" app/src/main/assets/sigforge.dex
+          ls -l app/src/main/assets/sigforge.dex
+          python3 -c 'd=open("app/src/main/assets/sigforge.dex","rb").read(); assert d[:4]==b"dex\n","not dex"; assert b"SigForgeProvider" in d; assert b"mhook_sigforge/cfg" in d; print("dex ok",len(d))'
+
       - name: Build release APK (arm64-v8a only)
         run: |
           cd mHook

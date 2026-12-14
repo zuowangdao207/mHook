@@ -19,6 +19,9 @@
 *.der
 !app/src/main/assets/npatch/npatch.key
 !app/src/main/assets/npatch/fpa_app.key
+# FPA 过签内置密钥（重打包签名用，非用户隐私）
+!app/src/main/assets/sign/mk_cert.der
+!app/src/main/assets/sign/mk_key.pk8
 
 # 签名/隐私
 app/src/main/assets/mhook_key.pk8
