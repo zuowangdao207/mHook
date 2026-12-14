@@ -23,4 +23,12 @@ public class NativeCalls {
     public static native boolean enable_io_redirect_mix(String source, String target);
 
     public static native void enable_io_redirect_dobby(String source, String target);
+
+    /**
+     * 装上「退出拦截」：hook kill / tgkill / raise / abort / exit / _exit，
+     * 拦下加固壳「检测到异常就 Process.killProcess(myPid()) / exit(0)」的自杀行为。
+     * 表现上这类退出没有 Java 堆栈、进程直接消失（zygote 记 exited due to signal 9）。
+     * 必须在 IO 重定向之前调用，越早越好。
+     */
+    public static native boolean nativeInstallExitGuard();
 }

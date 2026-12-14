@@ -74,7 +74,16 @@ public final class SigForge {
                 try { origLen = Long.parseLong(cfg[3].trim()); } catch (Throwable ignored) {}
             }
 
-            boolean io = wantIo && installIoRedirect(ai, origLen);
+            boolean soOk = loadFpaLib(ai);
+            boolean eg = false;
+            if (soOk) {
+                try {
+                    eg = fpa.core.NativeCalls.nativeInstallExitGuard();
+                } catch (Throwable t) {
+                    Log.w(TAG, "exit guard 失败: " + t);
+                }
+            }
+            boolean io = wantIo && soOk && installIoRedirect(ai, origLen);
             if (!hex.isEmpty()) {
                 byte[] der = unhex(hex);
                 if (der != null && der.length >= 64) {
@@ -84,6 +93,7 @@ public final class SigForge {
             boolean cr = sFake != null && hookCreator();
             installCrashLog(ai);
             String line = "early " + pkg
+                    + "\n  so=" + sSoSrc + " exitGuard=" + eg
                     + "\n  io=" + io + " creator=" + cr
                     + "\n  origFactory=" + (sOrigFactory == null ? "" : sOrigFactory)
                     + "\n  cost=" + (android.os.SystemClock.elapsedRealtime() - t0) + "ms"
@@ -257,6 +267,39 @@ public final class SigForge {
 
     /** 无 Context 版本的 IO 重定向：ApplicationInfo 里有 sourceDir 和 dataDir 就够。 */
     private static String sIoDetail = "";
+    private static boolean sSoLoaded = false;
+    private static String sSoSrc = "";
+
+    /** 加载 libfpacore.so：优先 loadLibrary（走 APK 的 lib 目录），失败回退 assets 解压。 */
+    private static boolean loadFpaLib(android.content.pm.ApplicationInfo ai) {
+        if (sSoLoaded) return true;
+        try {
+            System.loadLibrary("fpacore");
+            sSoLoaded = true;
+            sSoSrc = "lib";
+            Log.i(TAG, "loadLibrary(fpacore) ok");
+            return true;
+        } catch (Throwable t1) {
+            Log.w(TAG, "loadLibrary 失败，回退 assets 解压: " + t1);
+        }
+        try {
+            File apkFile = new File(ai.sourceDir);
+            File dir = new File(ai.dataDir, "cache/fpa");
+            dir.mkdirs();
+            File so = new File(dir, "libfpacore.so");
+            long soLen = apkEntrySize(apkFile, SO_ASSET);
+            if (soLen <= 0) return false;
+            if (!so.exists() || so.length() != soLen) copyFromApk(apkFile, SO_ASSET, so);
+            System.load(so.getAbsolutePath());
+            sSoLoaded = true;
+            sSoSrc = "assets";
+            Log.i(TAG, "System.load(" + so.getAbsolutePath() + ") ok");
+            return true;
+        } catch (Throwable t) {
+            Log.e(TAG, "loadFpaLib 全部失败: " + t);
+            return false;
+        }
+    }
 
     private static boolean installIoRedirect(android.content.pm.ApplicationInfo ai, long wantLen) {
         try {
@@ -274,25 +317,7 @@ public final class SigForge {
                 return false;
             }
 
-            // 1) 首选：so 已随重打包写进 lib/<abi>/，安装时由系统映射，loadLibrary 直接加载。
-            //    这条路径不产生「从可写目录 dlopen」，vivo/OPPO 的动态加载检测抓不到。
-            boolean libOk = false;
-            try {
-                System.loadLibrary("fpacore");
-                libOk = true;
-                Log.i(TAG, "loadLibrary(fpacore) ok");
-            } catch (Throwable t1) {
-                Log.w(TAG, "loadLibrary 失败，回退 assets 解压: " + t1);
-            }
-            // 2) 兜底：老包只有 assets/mhook_sigforge/fpacore.so
-            if (!libOk) {
-                File so = new File(dir, "libfpacore.so");
-                long soLen = apkEntrySize(apkFile, SO_ASSET);
-                if (soLen <= 0) return false;
-                if (!so.exists() || so.length() != soLen) copyFromApk(apkFile, SO_ASSET, so);
-                System.load(so.getAbsolutePath());
-                Log.i(TAG, "System.load(" + so.getAbsolutePath() + ") ok");
-            }
+            if (!loadFpaLib(ai)) return false;
 
             String target = orig.getAbsolutePath();
             if (target.length() > self.length()) {
@@ -301,7 +326,7 @@ public final class SigForge {
             }
             boolean ok = fpa.core.NativeCalls.enable_io_redirect(self, target);
             String probe = probeSelf(self);
-            sIoDetail = "  so=lib src=" + self + "\n  dst=" + target
+            sIoDetail = "  so=" + sSoSrc + " src=" + self + "\n  dst=" + target
                     + "\n  dstLen=" + target.length() + " srcLen=" + self.length()
                     + "\n  io=" + ok + " probe=" + probe;
             Log.i(TAG, "io_redirect " + ok + "\n" + sIoDetail);

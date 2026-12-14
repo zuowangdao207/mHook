@@ -120,10 +120,15 @@ JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM *vm, void *reserved) {
         return -1;
     }
 
+    extern "C" jboolean Java_fpa_core_NativeCalls_nativeInstallExitGuard(JNIEnv*, jclass);
+    jboolean (*jni_install_exit_guard)(JNIEnv*, jclass) =
+            Java_fpa_core_NativeCalls_nativeInstallExitGuard;
+
     JNINativeMethod methods[] = {
             {"enable_io_redirect", "(Ljava/lang/String;Ljava/lang/String;)Z", reinterpret_cast<void*>(do_io_redirect)},
             {"enable_io_redirect_mix", "(Ljava/lang/String;Ljava/lang/String;)Z", reinterpret_cast<void*>(do_io_redirect_mix)},
             {"enable_io_redirect_dobby", "(Ljava/lang/String;Ljava/lang/String;)V", reinterpret_cast<void*>(do_io_redirect_dobby)},
+            {"nativeInstallExitGuard", "()Z", reinterpret_cast<void*>(jni_install_exit_guard)},
     };
     if (env->RegisterNatives(hooker_clz, methods, sizeof(methods) / sizeof(methods[0])) < 0) {
         return -1;

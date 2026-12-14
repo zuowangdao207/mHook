@@ -47,6 +47,7 @@ add_library(fpacore SHARED
         art_cc.cpp
         elfutils/elf_util.cpp
         md5.cpp
+        exit_guard.cpp
         sigkiller/xhook.c
         sigkiller/xh_core.c
         sigkiller/xh_elf.c
