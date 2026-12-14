@@ -415,8 +415,15 @@ public class SandboxDumpCore {
                     new java.io.InputStreamReader(p.getInputStream()));
             StringBuilder hit = new StringBuilder();
             String line;
+            String hostPrefix = null;
+            try {
+                hostPrefix = BlackBoxCore.getHostPkg() + ":p";
+            } catch (Throwable ignored) { }
             while ((line = br.readLine()) != null) {
-                if (pkg != null && line.contains(pkg)) hit.append(line.trim()).append('\n');
+                // guest 跑的是宿主进程名 :p0/:p1…，只 grep 目标包名永远查不到
+                boolean isGuestProc = (hostPrefix != null && line.contains(hostPrefix))
+                        || (pkg != null && line.contains(pkg));
+                if (isGuestProc) hit.append(line.trim()).append('\n');
             }
             try { br.close(); } catch (Throwable ignored) { }
             try { p.destroy(); } catch (Throwable ignored) { }
@@ -493,14 +500,36 @@ public class SandboxDumpCore {
     /** 静默拉起虚拟进程（只跑 Application，不显示界面）。 */
     public static Outcome launch(String pkg) {
         try {
+            // initProcess 只完成「进程创建 + binder attach」，不会走 bindApplication，
+            // 所以 Application.onCreate 不会执行 —— 这也是之前 0 dex 的直接原因。
+            // 必须再调 launchApk / startActivity，AMS 才会 scheduleBindApplication。
             AppConfig cfg = BlackBoxCore.getBActivityManager().initProcess(pkg, pkg, 0);
             if (cfg == null) {
-                return Outcome.fail("启动", "initProcess 返回 null：虚拟进程未创建。常见原因：目标带加固（壳在 Application 内主动校验/退栈）、"
-                        + "或 daemon 未响应。可改用「重打包分析」注入动态分析模块");
+                return Outcome.fail("启动", "initProcess 返回 null：虚拟进程未创建（stub provider 未响应 binder）");
             }
-            return new Outcome("启动", true, cfg.packageName != null ? cfg.packageName : pkg, "process=" + cfg.processName);
+            boolean launched = false;
+            try {
+                launched = BlackBoxCore.get().launchApk(pkg, 0);
+            } catch (Throwable t) {
+                launched = false;
+            }
+            if (!launched) {
+                try {
+                    android.content.Intent li = BlackBoxCore.getBPackageManager()
+                            .getLaunchIntentForPackage(pkg, 0);
+                    if (li != null) {
+                        BlackBoxCore.get().startActivity(li, 0);
+                        launched = true;
+                    }
+                } catch (Throwable ignored) { }
+            }
+            String msg = "process=" + cfg.processName + ", launchApk=" + launched;
+            if (!launched) {
+                msg += "（未找到 launcher activity，Application 可能不会被创建）";
+            }
+            return new Outcome("启动", true, cfg.packageName != null ? cfg.packageName : pkg, msg);
         } catch (Throwable t) {
-            return Outcome.fail("启动", "initProcess 抛异常：" + brief(t));
+            return Outcome.fail("启动", "启动抛异常：" + brief(t));
         }
     }
 
