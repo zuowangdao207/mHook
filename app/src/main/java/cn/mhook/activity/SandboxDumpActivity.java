@@ -416,12 +416,14 @@ public class SandboxDumpActivity extends Activity {
                     final SandboxDumpCore.Outcome lc = SandboxDumpCore.launch(currentPkg);
                     if (!lc.ok) {
                         final String pkgFail = currentPkg;
+                        final String launchTail = SandboxDumpCore.captureLog(pkgFail);
                         uninstallSandboxApp(pkgFail);
                         handler.post(new Runnable() {
                             @Override
                             public void run() {
                                 setStatus("进程启动失败：" + lc.msg);
                                 logLine("错误：应用进程启动失败 - " + lc.msg);
+                                if (launchTail != null && launchTail.length() > 0) logLine("logcat：\n" + launchTail);
                                 logLine("诊断：\n" + diag);
                                 logLine("已卸载沙箱内应用，释放空间");
                                 reset();

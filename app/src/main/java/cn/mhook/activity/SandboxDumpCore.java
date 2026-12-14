@@ -129,27 +129,252 @@ public class SandboxDumpCore {
         return null;
     }
 
-    /** 安装到虚拟空间，返回结构化结果。 */
+    /** 安装到虚拟空间，返回结构化结果；失败时附带 so 预抽取结果与 logcat 关键行。 */
     public static Outcome install(Context ctx, File apk) {
-        String drain = freeSpaceText(ctx);
         long free = freeBytes(ctx.getFilesDir());
         if (free > 0 && apk.length() * 3L > free) {
             return Outcome.fail("安装", "内部存储余量不足：需约 " + (apk.length() * 3L / 1048576) + "MB，当前剩余 "
-                    + (free / 1048576) + "MB（" + drain + "）");
+                    + (free / 1048576) + "MB");
         }
-        InstallResult r;
+
+        // 1) 宿主 PM 预解析：区分「目标 APK 本身解析不了」与「黑盒内部失败」
+        String hostParseErr = null;
+        String pkg = null;
+        boolean hostParsed = false;
         try {
-            r = BlackBoxCore.get().installPackageAsUser(apk, 0);
+            android.content.pm.PackageInfo pi = ctx.getPackageManager()
+                    .getPackageArchiveInfo(apk.getAbsolutePath(), 0);
+            if (pi != null) {
+                pkg = pi.packageName;
+                hostParsed = true;
+            }
         } catch (Throwable t) {
-            return Outcome.fail("安装", "installPackageAsUser 抛异常：" + brief(t));
+            hostParseErr = brief(t);
         }
+        if (!hostParsed) {
+            // Android 11+ 起 resources.arsc / manifest 必须未压缩才可解析：重写一份 STORED 版本再解析
+            File norm = normalizeForParse(apk);
+            if (norm != null) {
+                try {
+                    android.content.pm.PackageInfo pi2 = ctx.getPackageManager()
+                            .getPackageArchiveInfo(norm.getAbsolutePath(), 0);
+                    if (pi2 != null) {
+                        pkg = pi2.packageName;
+                        hostParsed = true;
+                        apk = norm;
+                    }
+                } catch (Throwable ignored) {
+                }
+            }
+        }
+        if (pkg == null) {
+            pkg = guessPackage(apk);
+        }
+        if (pkg == null) {
+            return Outcome.fail("解析", "宿主 PackageManager 解析失败，且 AXML 里也取不到包名"
+                    + (hostParseErr != null ? "（" + hostParseErr + "）" : "")
+                    + "：该 APK 在 Android " + Build.VERSION.SDK_INT + " 上不可解析（拆分包/清单加密/坏包）");
+        }
+
+        // 2) 预抽取 native 库：CopyExecutor 里 copyNativeLib 抛异常是 "install apk error." 的主因，
+        //    先把 lib/<abi>/*.so 落到虚拟 lib 目录，CopyExecutor 命中「已存在且大小相同」就会跳过。
+        int preSo = preExtractNativeLibs(apk, pkg);
+
+        InstallResult r = tryInstall(apk);
+        String failMsg = null;
         if (r == null) {
-            return Outcome.fail("安装", "installPackageAsUser 返回 null（沙箱服务未就绪，检查 daemon 进程是否被系统冻结/回收）");
+            failMsg = "installPackageAsUser 返回 null（daemon 未就绪/被系统冻结）";
+        } else if (!r.success || r.packageName == null) {
+            failMsg = r.msg != null ? r.msg : "安装失败（无返回消息）";
         }
-        if (!r.success || r.packageName == null) {
-            return Outcome.fail("安装", r.msg != null ? r.msg : "安装失败（无返回消息）");
+        if (failMsg == null) {
+            return new Outcome("安装", true, r.packageName, (r.msg != null ? r.msg : "ok")
+                    + (preSo > 0 ? " | 预抽取 " + preSo + " 个 so" : ""));
         }
-        return new Outcome("安装", true, r.packageName, r.msg != null ? r.msg : "ok");
+
+        // 3) 清残留后重试一次（部分失败会留下半个包，直接把目录占死）
+        String tail = captureLog(pkg);
+        try {
+            BlackBoxCore.get().uninstallPackageAsUser(pkg, 0);
+        } catch (Throwable ignored) {
+        }
+        InstallResult r2 = tryInstall(apk);
+        if (r2 != null && r2.success && r2.packageName != null) {
+            return new Outcome("安装", true, r2.packageName, "首次失败(" + failMsg + ")，清理残留后重试成功"
+                    + (preSo > 0 ? " | 预抽取 " + preSo + " 个 so" : ""));
+        }
+
+        StringBuilder sb = new StringBuilder(failMsg);
+        if (preSo > 0) sb.append(" | 已预抽取 ").append(preSo).append(" 个 so");
+        if (hostParseErr != null) sb.append(" | 宿主解析异常：").append(hostParseErr);
+        if (r2 != null && r2.msg != null && !r2.msg.equals(failMsg)) sb.append(" | 重试：").append(r2.msg);
+        if (tail.length() > 0) sb.append("\nlogcat：\n").append(tail);
+        return new Outcome("安装", false, pkg, sb.toString());
+    }
+
+    /**
+     * 重写一份 `resources.arsc` / `AndroidManifest.xml` 未压缩（STORED）的副本。
+     * Android 11+ 的 PackageParser 对压缩的 arsc 直接判不可解析，getPackageArchiveInfo 返回 null；
+     * 沙箱装包只解析签名与组件，不做签名校验，所以这种改写不影响装包。
+     */
+    public static File normalizeForParse(File apk) {
+        File out = new File(apk.getParentFile(), apk.getName().replace(".apk", "") + "_norm.apk");
+        try {
+            java.util.zip.ZipFile zf = new java.util.zip.ZipFile(apk);
+            java.util.zip.ZipOutputStream zos = new java.util.zip.ZipOutputStream(
+                    new java.io.FileOutputStream(out));
+            try {
+                java.util.Enumeration<? extends java.util.zip.ZipEntry> en = zf.entries();
+                while (en.hasMoreElements()) {
+                    java.util.zip.ZipEntry e = en.nextElement();
+                    byte[] data = readAll(zf.getInputStream(e));
+                    if (data == null) data = new byte[0];
+                    java.util.zip.ZipEntry ne = new java.util.zip.ZipEntry(e.getName());
+                    boolean store = "resources.arsc".equals(e.getName())
+                            || "AndroidManifest.xml".equals(e.getName());
+                    if (store) {
+                        java.util.zip.CRC32 crc = new java.util.zip.CRC32();
+                        crc.update(data);
+                        ne.setMethod(java.util.zip.ZipEntry.STORED);
+                        ne.setSize(data.length);
+                        ne.setCompressedSize(data.length);
+                        ne.setCrc(crc.getValue());
+                        ne.setTime(e.getTime());
+                    } else {
+                        ne.setMethod(java.util.zip.ZipEntry.DEFLATED);
+                        ne.setTime(e.getTime());
+                    }
+                    zos.putNextEntry(ne);
+                    zos.write(data);
+                    zos.closeEntry();
+                }
+            } finally {
+                try { zos.close(); } catch (Throwable ignored) { }
+                try { zf.close(); } catch (Throwable ignored) { }
+            }
+            return out.length() > 4096 ? out : null;
+        } catch (Throwable t) {
+            try { out.delete(); } catch (Throwable ignored) { }
+            return null;
+        }
+    }
+
+    private static InstallResult tryInstall(File apk) {
+        try {
+            return BlackBoxCore.get().installPackageAsUser(apk, 0);
+        } catch (Throwable t) {
+            InstallResult r = new InstallResult();
+            r.success = false;
+            r.msg = "installPackageAsUser 抛异常：" + brief(t);
+            return r;
+        }
+    }
+
+    /**
+     * 把目标 APK 的 lib/<abi>/*.so 预拷贝进虚拟 lib 目录。返回拷贝个数。
+     * 目的：CopyExecutor 的 copyNativeLib 在部分 OEM/加固包上会抛异常，导致「install apk error.」，
+     * 而它对「同名且大小相同」的文件是直接跳过，因此提前落盘即可绕开。
+     */
+    public static int preExtractNativeLibs(File apk, String pkg) {
+        if (pkg == null || pkg.length() == 0) return 0;
+        File libDir;
+        try {
+            libDir = top.niunaijun.blackbox.core.env.BEnvironment.getAppLibDir(pkg);
+        } catch (Throwable t) {
+            return 0;
+        }
+        if (libDir == null) return 0;
+        if (!libDir.exists() && !libDir.mkdirs()) return 0;
+        int copied = 0;
+        String[] prefer = Process.is64Bit()
+                ? new String[]{"arm64-v8a", "armeabi-v7a", "armeabi"}
+                : new String[]{"armeabi-v7a", "armeabi", "arm64-v8a"};
+        try (java.util.zip.ZipFile zf = new java.util.zip.ZipFile(apk)) {
+            for (String abi : prefer) {
+                java.util.Enumeration<? extends java.util.zip.ZipEntry> en = zf.entries();
+                boolean any = false;
+                while (en.hasMoreElements()) {
+                    java.util.zip.ZipEntry e = en.nextElement();
+                    String name = e.getName();
+                    if (!name.startsWith("lib/" + abi + "/") || !name.endsWith(".so")) continue;
+                    any = true;
+                    String so = name.substring(name.lastIndexOf('/') + 1);
+                    File dst = new File(libDir, so);
+                    if (dst.exists() && dst.length() == e.getSize()) continue;
+                    java.io.InputStream in = zf.getInputStream(e);
+                    java.io.FileOutputStream fos = new java.io.FileOutputStream(dst);
+                    try {
+                        byte[] buf = new byte[65536];
+                        int n;
+                        while ((n = in.read(buf)) != -1) fos.write(buf, 0, n);
+                        copied++;
+                    } finally {
+                        try { in.close(); } catch (Throwable ignored) { }
+                        try { fos.close(); } catch (Throwable ignored) { }
+                    }
+                }
+                if (any) break;
+            }
+        } catch (Throwable ignored) {
+        }
+        return copied;
+    }
+
+    /** 抓本进程可读的 logcat（同 UID 的 BlackBox Slog 都能读到），筛黑盒相关行。 */
+    public static String captureLog(String pkg) {
+        try {
+            Process p = Runtime.getRuntime().exec(new String[]{"logcat", "-d", "-v", "time", "-t", "800"});
+            java.io.BufferedReader br = new java.io.BufferedReader(
+                    new java.io.InputStreamReader(p.getInputStream()));
+            StringBuilder sb = new StringBuilder();
+            String line;
+            int kept = 0;
+            while ((line = br.readLine()) != null) {
+                boolean hit = line.contains("BPackageInstallerService")
+                        || line.contains("VirtualM")
+                        || line.contains("BPackageManagerService")
+                        || line.contains("PackageParser")
+                        || line.contains("niunaijun")
+                        || line.contains("Executor")
+                        || (pkg != null && line.contains(pkg));
+                if (!hit) continue;
+                if (kept >= 30) break;
+                sb.append(line).append('\n');
+                kept++;
+            }
+            try { br.close(); } catch (Throwable ignored) { }
+            try { p.destroy(); } catch (Throwable ignored) { }
+            return sb.toString().trim();
+        } catch (Throwable t) {
+            return "logcat 读取失败：" + brief(t);
+        }
+    }
+
+    /** 从 AndroidManifest.xml 取包名（宿主 PM 解析不出来时的兜底）。 */
+    public static String guessPackage(File apk) {
+        try (java.util.zip.ZipFile zf = new java.util.zip.ZipFile(apk)) {
+            java.util.zip.ZipEntry e = zf.getEntry("AndroidManifest.xml");
+            if (e == null) return null;
+            byte[] m = readAll(zf.getInputStream(e));
+            if (m == null) return null;
+            return cn.mhook.npatch.AxmlPatch.findPackageName(m);
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    private static byte[] readAll(java.io.InputStream in) {
+        try {
+            java.io.ByteArrayOutputStream bos = new java.io.ByteArrayOutputStream();
+            byte[] buf = new byte[65536];
+            int n;
+            while ((n = in.read(buf)) != -1) bos.write(buf, 0, n);
+            return bos.toByteArray();
+        } catch (Throwable t) {
+            return null;
+        } finally {
+            try { in.close(); } catch (Throwable ignored) { }
+        }
     }
 
     /** 静默拉起虚拟进程（只跑 Application，不显示界面）。 */
