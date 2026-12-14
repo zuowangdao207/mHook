@@ -250,7 +250,7 @@ public class SandboxDumpActivity extends Activity {
                             @Override
                             public void run() {
                                 logLine("合并修复完成：最终 " + merged + " 个 dex（classes.dex…）");
-                                logLine(zipInfo != null ? "导出完成：" + zipInfo : "导出失败");
+                                logLine(zipInfo != null ? "导出完成：" + zipInfo : "未生成 zip：本次没有可导出的 dex");
                                 android.widget.Toast.makeText(SandboxDumpActivity.this,
                                         "eBPF 完成：合并修复为 " + merged + " 个 dex",
                                         android.widget.Toast.LENGTH_LONG).show();
@@ -481,6 +481,10 @@ public class SandboxDumpActivity extends Activity {
         return sb.toString();
     }
 
+    private static boolean countNowZero(int count) {
+        return count <= 0;
+    }
+
     private void pollDump(final String pkg) {
         final File outDir = ebpfDirOverride != null ? ebpfDirOverride : new File(getFilesDir(), "sandbox_dump" + File.separator + pkg);
         final long start = System.currentTimeMillis();
@@ -489,6 +493,7 @@ public class SandboxDumpActivity extends Activity {
             @Override
             public void run() {
                 int lastCount = -1;
+                boolean probed = false;
                 long stableSince = start;
                 long lastHint = start;
                 while (true) {
@@ -527,6 +532,22 @@ public class SandboxDumpActivity extends Activity {
                             }
                         }
                         long now = System.currentTimeMillis();
+                        // 前 20 秒还没有任何 dex：大概率 guest 根本没进 Application.onCreate。
+                        // 这时把「进程活没活」和「崩溃栈」直接打到界面上，别只留一句「可能已崩溃」。
+                        if (!probed && countNowZero(lastCount) && now - start > 20 * 1000L) {
+                            probed = true;
+                            final boolean reached = SandboxDumpCore.guestReachedApplication(outDir);
+                            final String ps = SandboxDumpCore.guestProcessState(pkg);
+                            final String tail = SandboxDumpCore.guestLogTail(pkg);
+                            handler.post(new Runnable() {
+                                @Override
+                                public void run() {
+                                    logLine("guest 判定：dump_log.txt " + (reached ? "存在（已进 Application.onCreate）" : "不存在（未进 Application.onCreate）"));
+                                    logLine("guest 进程：" + ps);
+                                    logLine("guest logcat：\n" + tail);
+                                }
+                            });
+                        }
                         // 等待更长：至少 25s（覆盖 15s/25s 延迟加载轮次）+ 15s 无新 dex 才判定完成
                         if (lastCount > 0 && now - start > 25 * 1000L && now - stableSince > 15 * 1000L) {
                             final int c = lastCount;
@@ -553,7 +574,7 @@ public class SandboxDumpActivity extends Activity {
                     handler.post(new Runnable() {
                         @Override
                         public void run() {
-                            logLine(zipInfo != null ? "导出完成：" + zipInfo : "导出失败");
+                            logLine(zipInfo != null ? "导出完成：" + zipInfo : "未生成 zip：本次没有可导出的 dex");
                             if (zipInfo != null) logLine("已清理临时文件");
                             if (!ebpfMode) logLine("已卸载沙箱内应用，释放空间");
                             if (!ebpfMode && sDumpLog != null && !sDumpLog.trim().isEmpty()) {
@@ -595,7 +616,7 @@ public class SandboxDumpActivity extends Activity {
                             handler.post(new Runnable() {
                                 @Override
                                 public void run() {
-                                    logLine(zipInfo != null ? "导出完成：" + zipInfo : "导出失败");
+                                    logLine(zipInfo != null ? "导出完成：" + zipInfo : "未生成 zip：本次没有可导出的 dex");
                                     if (zipInfo != null) logLine("已清理应用目录中的临时动态分析文件");
                                     logLine("已卸载沙箱内应用，释放空间");
                                     if (c == 0) {

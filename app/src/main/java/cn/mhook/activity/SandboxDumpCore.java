@@ -397,6 +397,72 @@ public class SandboxDumpCore {
         }
     }
 
+    /** guest 进程里是否有 dump_log.txt —— 有就说明虚拟应用确实进了 Application.onCreate。 */
+    public static boolean guestReachedApplication(File outDir) {
+        try {
+            File f = new File(outDir, "dump_log.txt");
+            return f.exists() && f.length() > 0;
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    /** 用 ps 看 guest 进程还在不在（同 UID 可读，无需 root）。 */
+    public static String guestProcessState(String pkg) {
+        try {
+            java.lang.Process p = Runtime.getRuntime().exec(new String[]{"ps", "-A"});
+            java.io.BufferedReader br = new java.io.BufferedReader(
+                    new java.io.InputStreamReader(p.getInputStream()));
+            StringBuilder hit = new StringBuilder();
+            String line;
+            while ((line = br.readLine()) != null) {
+                if (pkg != null && line.contains(pkg)) hit.append(line.trim()).append('\n');
+            }
+            try { br.close(); } catch (Throwable ignored) { }
+            try { p.destroy(); } catch (Throwable ignored) { }
+            return hit.length() == 0 ? "guest 进程不存在（已退出或从未创建）" : hit.toString().trim();
+        } catch (Throwable t) {
+            return "ps 读取失败：" + t.getClass().getSimpleName();
+        }
+    }
+
+    /** guest 崩溃/装载相关 logcat 尾部：FATAL / AndroidRuntime / 黑盒 / 目标包名。 */
+    public static String guestLogTail(String pkg) {
+        try {
+            java.lang.Process p = Runtime.getRuntime().exec(new String[]{"logcat", "-d", "-v", "time", "-t", "600"});
+            java.io.BufferedReader br = new java.io.BufferedReader(
+                    new java.io.InputStreamReader(p.getInputStream()));
+            java.util.List<String> fatal = new java.util.ArrayList<>();
+            java.util.List<String> other = new java.util.ArrayList<>();
+            String line;
+            while ((line = br.readLine()) != null) {
+                boolean isFatal = line.contains("FATAL") || line.contains("AndroidRuntime")
+                        || line.contains("Caused by") || line.contains("Exception");
+                boolean isGuest = (pkg != null && line.contains(pkg))
+                        || line.contains("VirtualM") || line.contains("niunaijun")
+                        || line.contains("blackbox") || line.contains("BProcessManagerService");
+                if (isFatal && isGuest) fatal.add(line);
+                else if (isGuest) other.add(line);
+            }
+            try { br.close(); } catch (Throwable ignored) { }
+            try { p.destroy(); } catch (Throwable ignored) { }
+            StringBuilder sb = new StringBuilder();
+            int budget = 16;
+            for (String l : fatal) {
+                if (budget-- <= 0) break;
+                sb.append(l).append('\n');
+            }
+            for (String l : other) {
+                if (budget-- <= 0) break;
+                sb.append(l).append('\n');
+            }
+            if (sb.length() == 0) sb.append("（无 guest 相关行）\n");
+            return sb.toString().trim();
+        } catch (Throwable t) {
+            return "logcat 读取失败：" + brief(t);
+        }
+    }
+
     /** 从 AndroidManifest.xml 取包名（宿主 PM 解析不出来时的兜底）。 */
     public static String guessPackage(File apk) {
         try (java.util.zip.ZipFile zf = new java.util.zip.ZipFile(apk)) {
