@@ -25,7 +25,7 @@ jobs:
       - name: Checkout BlackBoxReborn (Bcore 依赖)
         uses: actions/checkout@v4
         with:
-          repository: fdavids77/BlackBoxReborn
+          repository: zuowangdao207/BlackBoxReborn
           ref: main
           path: BlackBoxReborn
 

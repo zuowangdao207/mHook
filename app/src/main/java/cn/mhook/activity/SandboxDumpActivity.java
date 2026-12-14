@@ -83,6 +83,12 @@ public class SandboxDumpActivity extends Activity {
         btnChoose = findViewById(R.id.sb_btn_choose);
         cleanBtn = findViewById(R.id.sb_btn_clean);
         logView = findViewById(R.id.sb_log);
+        findViewById(R.id.sb_share_log).setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                shareLog();
+            }
+        });
         findViewById(R.id.sb_clear).setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
@@ -904,6 +910,37 @@ public class SandboxDumpActivity extends Activity {
                 }
             }
         });
+    }
+
+    /** 导出日志：优先发落盘的完整 logcat，其次发当前界面文本。 */
+    private void shareLog() {
+        String text;
+        try {
+            File f = new File(new File(getFilesDir(), "sandbox_log"), "last_logcat.txt");
+            if (f.exists() && f.length() > 0) {
+                byte[] b = new byte[(int) f.length()];
+                FileInputStream in = new FileInputStream(f);
+                try { in.read(b); } finally { in.close(); }
+                text = new String(b, "UTF-8");
+            } else {
+                text = logBuffer.toString();
+            }
+        } catch (Throwable t) {
+            text = logBuffer.toString();
+        }
+        if (text == null || text.length() == 0) {
+            setStatus("暂无日志可导出");
+            return;
+        }
+        Intent i = new Intent(Intent.ACTION_SEND);
+        i.setType("text/plain");
+        i.putExtra(Intent.EXTRA_SUBJECT, "mHook 沙箱日志");
+        i.putExtra(Intent.EXTRA_TEXT, text);
+        try {
+            startActivity(Intent.createChooser(i, "导出日志"));
+        } catch (Throwable t) {
+            setStatus("无法分享：" + cn.mhook.npatch.Err.detail(t));
+        }
     }
 
     private void reset() {

@@ -128,6 +128,17 @@
                     android:text="清空"
                     android:textColor="#66FFFFFF"
                     android:textSize="11sp" />
+
+                <TextView
+                    android:id="@+id/sb_share_log"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginLeft="12dp"
+                    android:clickable="true"
+                    android:focusable="true"
+                    android:text="导出日志"
+                    android:textColor="#66FFFFFF"
+                    android:textSize="11sp" />
             </LinearLayout>
 
             <ScrollView

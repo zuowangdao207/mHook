@@ -334,27 +334,63 @@ public class SandboxDumpCore {
     /** 抓本进程可读的 logcat（同 UID 的 BlackBox Slog 都能读到），筛黑盒相关行。 */
     public static String captureLog(String pkg) {
         try {
-            java.lang.Process p = Runtime.getRuntime().exec(new String[]{"logcat", "-d", "-v", "time", "-t", "800"});
+            java.lang.Process p = Runtime.getRuntime().exec(new String[]{"logcat", "-d", "-v", "time", "-t", "1200"});
             java.io.BufferedReader br = new java.io.BufferedReader(
                     new java.io.InputStreamReader(p.getInputStream()));
-            StringBuilder sb = new StringBuilder();
+            java.util.List<String> p1 = new java.util.ArrayList<>();   // 装包执行链，最关键
+            java.util.List<String> p2 = new java.util.ArrayList<>();   // 异常栈
+            java.util.List<String> p3 = new java.util.ArrayList<>();   // 其它
+            StringBuilder all = new StringBuilder();
             String line;
-            int kept = 0;
             while ((line = br.readLine()) != null) {
-                boolean hit = line.contains("BPackageInstallerService")
-                        || line.contains("VirtualM")
-                        || line.contains("BPackageManagerService")
-                        || line.contains("PackageParser")
-                        || line.contains("niunaijun")
-                        || line.contains("Executor")
-                        || (pkg != null && line.contains(pkg));
-                if (!hit) continue;
-                if (kept >= 30) break;
-                sb.append(line).append('\n');
-                kept++;
+                if (pkg != null && line.contains(pkg)) {
+                    all.append(line).append('\n');
+                }
+                boolean executor = line.contains("BPackageInstallerService")
+                        || line.contains("CopyExecutor") || line.contains("Executor exec");
+                boolean oom = line.contains("OutOfMemory") || line.contains("Exception")
+                        || line.contains("Error:") || line.contains("Caused by")
+                        || line.contains("VirtualM") || line.contains("BPackageManagerService")
+                        || line.contains("PackageParser") || line.contains("niunaijun");
+                boolean extra = line.contains("Slog") || line.contains("install");
+                if (executor) p1.add(line);
+                else if (oom) p2.add(line);
+                else if (extra) p3.add(line);
             }
             try { br.close(); } catch (Throwable ignored) { }
             try { p.destroy(); } catch (Throwable ignored) { }
+
+            // 完整 logcat 落盘：手机上看不全也复制不了时，直接读这个文件
+            String path = null;
+            try {
+                java.io.File dir = new java.io.File(BlackBoxCore.getContext().getFilesDir(), "sandbox_log");
+                dir.mkdirs();
+                java.io.File f = new java.io.File(dir, "last_logcat.txt");
+                java.io.FileOutputStream fos = new java.io.FileOutputStream(f);
+                try {
+                    fos.write(all.toString().getBytes("UTF-8"));
+                } finally {
+                    fos.close();
+                }
+                path = f.getAbsolutePath();
+            } catch (Throwable ignored) { }
+
+            StringBuilder sb = new StringBuilder();
+            int budget = 18;
+            for (String l : p1) {
+                if (budget-- <= 0) break;
+                sb.append(l).append('\n');
+            }
+            for (String l : p2) {
+                if (budget-- <= 0) break;
+                sb.append(l).append('\n');
+            }
+            for (String l : p3) {
+                if (budget-- <= 0) break;
+                sb.append(l).append('\n');
+            }
+            if (all.length() == 0) sb.append("（logcat 无相关行）\n");
+            if (path != null) sb.append("完整日志：").append(path).append('\n');
             return sb.toString().trim();
         } catch (Throwable t) {
             return "logcat 读取失败：" + brief(t);
