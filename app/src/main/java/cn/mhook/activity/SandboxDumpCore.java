@@ -558,6 +558,9 @@ public class SandboxDumpCore {
                 if (kept >= 40) break;
                 if (line.contains("FATAL") || line.contains("Process:") || line.contains("Caused by")
                         || line.contains("\tat ") || line.contains("Exception:")
+                        || line.contains("Fatal signal") || line.contains("SIGSEGV")
+                        || line.contains("SIGABRT") || line.contains("Abort message")
+                        || line.contains("DEBUG   :") || line.contains("libMTProtect")
                         || (pkg != null && line.contains(pkg))) {
                     out.append(line).append('\n');
                     kept++;
@@ -586,7 +589,21 @@ public class SandboxDumpCore {
                     if (all.get(i).contains("AndroidRuntime")) { fatalIdx = Math.max(0, i - 2); break; }
                 }
             }
-            if (fatalIdx < 0) return "";
+            if (fatalIdx < 0) {
+                // 没有 Java FATAL 时，退化抓 native 崩溃（Fatal signal / Abort message / DEBUG :）
+                StringBuilder nb = new StringBuilder();
+                int kept = 0;
+                for (String l : all) {
+                    if (kept >= 25) break;
+                    if (l.contains("Fatal signal") || l.contains("Abort message") || l.contains("DEBUG   :")
+                            || l.contains("SIGSEGV") || l.contains("SIGABRT") || l.contains("libMTProtect")
+                            || l.contains("libjiagu") || l.contains("libprotect")) {
+                        nb.append(l).append('\n');
+                        kept++;
+                    }
+                }
+                return nb.toString().trim();
+            }
             StringBuilder sb = new StringBuilder();
             for (int i = fatalIdx; i < all.size() && i < fatalIdx + 40; i++) sb.append(all.get(i)).append('\n');
             return sb.toString().trim();

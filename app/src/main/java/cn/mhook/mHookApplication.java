@@ -50,6 +50,20 @@ public class mHookApplication extends Application {
         try {
             BlackBoxCore.get().addAppLifecycleCallback(new AppLifecycleCallback() {
                 @Override
+                public void beforeBindApplication(String packageName, String processName, int userId) {
+                    // makeApplication 之前的最后机会：360 的 libMTProtect 会在 Application 内主动退栈，
+                    // 那时 binder 直接死，宿主只能看到 DeadObjectException。这里先把 dump 落地。
+                    try {
+                        if (packageName != null && packageName.equals(processName)) {
+                            File outDir = new File(BlackBoxCore.getContext().getFilesDir(),
+                                    "sandbox_dump" + File.separator + packageName);
+                            cn.mhook.mhook.xposed.dump.SandboxDexDumper.start(outDir, null, null);
+                        }
+                    } catch (Throwable ignored) {
+                    }
+                }
+
+                @Override
                 public void beforeApplicationOnCreate(String packageName, String processName, android.app.Application application, int userId) {
                     try {
                         if (packageName != null && packageName.equals(processName)) {
