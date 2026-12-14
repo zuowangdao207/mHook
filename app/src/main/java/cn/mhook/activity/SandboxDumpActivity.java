@@ -370,23 +370,40 @@ public class SandboxDumpActivity extends Activity {
                             logLine("开始：正在安装 APK 到沙箱");
                         }
                     });
-final InstallResult result = BlackBoxCore.get().installPackageAsUser(apkFile, 0);
-                    if (result == null || !result.success || result.packageName == null) {
-                        final String msg = result != null ? (result.msg != null ? result.msg : "安装失败") : "安装失败";
-                        if (result != null && result.packageName != null) {
-                            uninstallSandboxApp(result.packageName);
-                        }
+                    // 装包前准入：ABI/位数/余量。失败必须带出具体原因，不允许笼统「失败」
+                    final SandboxDumpCore.AbiInfo abiInfo = SandboxDumpCore.inspectApkAbi(apkFile);
+                    final String compat = SandboxDumpCore.hostCompatReason(SandboxDumpActivity.this, apkFile, abiInfo);
+                    final String diag = SandboxDumpCore.diagnose(SandboxDumpActivity.this);
+                    logLine("目标 native ABI：" + abiInfo);
+                    logLine("环境诊断：\n" + diag);
+                    if (compat != null) {
                         handler.post(new Runnable() {
                             @Override
                             public void run() {
-                                setStatus("安装失败：" + msg);
-                                logLine("错误：安装失败 - " + msg);
+                                setStatus("准入未通过：" + compat);
+                                logLine("准入未通过：" + compat);
                                 reset();
                             }
                         });
                         return;
                     }
-                    currentPkg = result.packageName;
+                    final SandboxDumpCore.Outcome ins = SandboxDumpCore.install(SandboxDumpActivity.this, apkFile);
+                    if (!ins.ok) {
+                        if (ins.pkg != null) {
+                            uninstallSandboxApp(ins.pkg);
+                        }
+                        handler.post(new Runnable() {
+                            @Override
+                            public void run() {
+                                setStatus("安装失败：" + ins.msg);
+                                logLine("错误：安装失败 - " + ins.msg);
+                                logLine("诊断：\n" + diag);
+                                reset();
+                            }
+                        });
+                        return;
+                    }
+                    currentPkg = ins.pkg;
                     handler.post(new Runnable() {
                         @Override
                         public void run() {
@@ -396,14 +413,16 @@ final InstallResult result = BlackBoxCore.get().installPackageAsUser(apkFile, 0)
                         }
                     });
                     // 只拉起虚拟进程（Application 会加载 dex），不显示 Activity，静默动态分析
-                    AppConfig cfg = BlackBoxCore.getBActivityManager().initProcess(currentPkg, currentPkg, 0);
-                    if (cfg == null) {
-                        uninstallSandboxApp(currentPkg);
+                    final SandboxDumpCore.Outcome lc = SandboxDumpCore.launch(currentPkg);
+                    if (!lc.ok) {
+                        final String pkgFail = currentPkg;
+                        uninstallSandboxApp(pkgFail);
                         handler.post(new Runnable() {
                             @Override
                             public void run() {
-                                setStatus("进程启动失败（可能是加固应用无法在沙箱运行）");
-                                logLine("错误：应用进程启动失败");
+                                setStatus("进程启动失败：" + lc.msg);
+                                logLine("错误：应用进程启动失败 - " + lc.msg);
+                                logLine("诊断：\n" + diag);
                                 logLine("已卸载沙箱内应用，释放空间");
                                 reset();
                             }
@@ -570,7 +589,13 @@ final InstallResult result = BlackBoxCore.get().installPackageAsUser(apkFile, 0)
                                     logLine(zipInfo != null ? "导出完成：" + zipInfo : "导出失败");
                                     if (zipInfo != null) logLine("已清理应用目录中的临时动态分析文件");
                                     logLine("已卸载沙箱内应用，释放空间");
-                                    sDoneStatus = "超时结束，共发现 " + c + " 个 dex（加固应用可能无法在沙箱运行）"
+                                    if (c == 0) {
+                                        logLine("失败归因：虚拟进程已创建但没有产出任何 dex，说明 guest 的 Application/ClassLoader 未真正跑起来。");
+                                        logLine("常见三种：①目标为三代以上加固，Application 内主动退栈；②目标 ABI 与 guest loader 不匹配；③系统冻结了 :black 守护进程。");
+                                        logLine("环境诊断：\n" + SandboxDumpCore.diagnose(SandboxDumpActivity.this));
+                                        logLine("建议改用：加固强度检测页的「一键脱修流水线」（NPatch 重打包，不依赖沙箱）");
+                                    }
+                                    sDoneStatus = (c == 0 ? "沙箱内未加载成功，共 0 个 dex" : "超时结束，共发现 " + c + " 个 dex")
                                             + (zipInfo != null ? "\n导出完成：" + zipInfo : "");
                                     sDoneLog = logBuffer.toString();
                                     setStatus(sDoneStatus);
