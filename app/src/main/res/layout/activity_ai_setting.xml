@@ -142,12 +142,34 @@
                         android:paddingTop="14dp"
                         android:paddingBottom="12dp">
 
-                        <TextView
-                            android:layout_width="wrap_content"
+                        <LinearLayout
+                            android:layout_width="match_parent"
                             android:layout_height="wrap_content"
-                            android:text="模型"
-                            android:textColor="@color/glass_text_secondary"
-                            android:textSize="12sp" />
+                            android:gravity="center_vertical"
+                            android:orientation="horizontal">
+
+                            <TextView
+                                android:layout_width="0dp"
+                                android:layout_height="wrap_content"
+                                android:layout_weight="1"
+                                android:text="模型"
+                                android:textColor="@color/glass_text_secondary"
+                                android:textSize="12sp" />
+
+                            <TextView
+                                android:id="@+id/btn_pick_model"
+                                android:layout_width="wrap_content"
+                                android:layout_height="28dp"
+                                android:background="@drawable/bg_glass_btn"
+                                android:clickable="true"
+                                android:focusable="true"
+                                android:gravity="center"
+                                android:paddingLeft="10dp"
+                                android:paddingRight="10dp"
+                                android:text="拉起模型"
+                                android:textColor="@color/glass_accent_orange"
+                                android:textSize="11sp" />
+                        </LinearLayout>
 
                         <EditText
                             android:id="@+id/et_model"
