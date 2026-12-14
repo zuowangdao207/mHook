@@ -447,7 +447,10 @@ public class SandboxDumpCore {
                         || line.contains("Caused by") || line.contains("Exception");
                 boolean isGuest = (pkg != null && line.contains(pkg))
                         || line.contains("VirtualM") || line.contains("niunaijun")
-                        || line.contains("blackbox") || line.contains("BProcessManagerService");
+                        || line.contains("blackbox") || line.contains("BProcessManagerService")
+                        || line.contains("BActivityManagerService") || line.contains("BActivityThread")
+                        || line.contains("init bUid") || line.contains("bindApplication")
+                        || line.contains("scheduleBindApplication") || line.contains("handleBindApplication");
                 if (isFatal && isGuest) fatal.add(line);
                 else if (isGuest) other.add(line);
             }
@@ -531,13 +534,43 @@ public class SandboxDumpCore {
                     }
                 } catch (Throwable ignored) { }
             }
-            String msg = "process=" + cfg.processName + ", bindApplication=" + bound + ", launchApk=" + launched;
+            String bindTail = captureBindLog(pkg);
+            String msg = "process=" + cfg.processName + ", bindApplication=" + bound + ", launchApk=" + launched
+                    + (bindTail.isEmpty() ? "" : "\n启动链日志：\n" + bindTail);
             if (!bound && !launched) {
                 msg += "（两条触发路径都失败：guest 的 Application 不会创建）";
             }
             return new Outcome("启动", true, cfg.packageName != null ? cfg.packageName : pkg, msg);
         } catch (Throwable t) {
             return Outcome.fail("启动", "启动抛异常：" + brief(t));
+        }
+    }
+
+    /** 只抓启动链相关行：AMS / BActivityThread / bind 阶段。 */
+    public static String captureBindLog(String pkg) {
+        try {
+            java.lang.Process p = Runtime.getRuntime().exec(new String[]{"logcat", "-d", "-v", "time", "-t", "400"});
+            java.io.BufferedReader br = new java.io.BufferedReader(
+                    new java.io.InputStreamReader(p.getInputStream()));
+            java.util.List<String> hits = new java.util.ArrayList<>();
+            String line;
+            while ((line = br.readLine()) != null) {
+                if (line.contains("BActivityManagerService") || line.contains("BActivityThread")
+                        || line.contains("BProcessManagerService") || line.contains("init bUid")
+                        || line.contains("bindApplication") || line.contains("scheduleBindApplication")
+                        || line.contains("handleBindApplication") || line.contains("makeApplication")
+                        || (pkg != null && line.contains(pkg) && line.contains("BlackBox"))) {
+                    hits.add(line);
+                }
+            }
+            try { br.close(); } catch (Throwable ignored) { }
+            try { p.destroy(); } catch (Throwable ignored) { }
+            StringBuilder sb = new StringBuilder();
+            int startIdx = Math.max(0, hits.size() - 10);
+            for (int i = startIdx; i < hits.size(); i++) sb.append(hits.get(i)).append('\n');
+            return sb.toString().trim();
+        } catch (Throwable t) {
+            return "";
         }
     }
 
