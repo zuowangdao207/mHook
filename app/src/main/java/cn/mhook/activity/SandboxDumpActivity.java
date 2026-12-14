@@ -854,33 +854,56 @@ public class SandboxDumpActivity extends Activity {
     }
 
     private void setStatus(final String s) {
+        if (s == null) return;
+        runOnUi(new Runnable() {
+            @Override
+            public void run() {
+                TextView tv = findViewById(R.id.sb_hint);
+                if (tv != null) tv.setText(s);
+            }
+        });
+    }
+
+    /** 后台线程调用也安全：统一回主线程改视图。 */
+    private void runOnUi(Runnable r) {
+        if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) {
+            r.run();
+        } else {
+            handler.post(r);
+        }
     }
 
     /** 追加一行带时间戳的步骤日志，最多保留 50 行。 */
     private void logLine(final String line) {
-        if (logView == null) return;
-        if (logBuffer.length() > 0) logBuffer.append("\n");
-        logBuffer.append("[").append(new SimpleDateFormat("HH:mm:ss").format(new Date())).append("] ").append(line);
-        String[] parts = logBuffer.toString().split("\n");
-        if (parts.length > 50) {
-            StringBuilder sb = new StringBuilder();
-            for (int i = parts.length - 50; i < parts.length; i++) {
-                if (sb.length() > 0) sb.append("\n");
-                sb.append(parts[i]);
-            }
-            logBuffer.setLength(0);
-            logBuffer.append(sb);
-        }
-        logView.setText(logBuffer.toString());
-        final ScrollView sv = (ScrollView) findViewById(R.id.sb_log_scroll);
-        if (sv != null) {
-            sv.post(new Runnable() {
-                @Override
-                public void run() {
-                    sv.fullScroll(ScrollView.FOCUS_DOWN);
+        final String stamped = "[" + new SimpleDateFormat("HH:mm:ss").format(new Date()) + "] " + line;
+        runOnUi(new Runnable() {
+            @Override
+            public void run() {
+                if (logView == null) return;
+                if (logBuffer.length() > 0) logBuffer.append("\n");
+                logBuffer.append(stamped);
+                String[] parts = logBuffer.toString().split("\n");
+                if (parts.length > 50) {
+                    StringBuilder sb = new StringBuilder();
+                    for (int i = parts.length - 50; i < parts.length; i++) {
+                        if (sb.length() > 0) sb.append("\n");
+                        sb.append(parts[i]);
+                    }
+                    logBuffer.setLength(0);
+                    logBuffer.append(sb);
                 }
-            });
-        }
+                logView.setText(logBuffer.toString());
+                final ScrollView sv = (ScrollView) findViewById(R.id.sb_log_scroll);
+                if (sv != null) {
+                    sv.post(new Runnable() {
+                        @Override
+                        public void run() {
+                            sv.fullScroll(ScrollView.FOCUS_DOWN);
+                        }
+                    });
+                }
+            }
+        });
     }
 
     private void reset() {

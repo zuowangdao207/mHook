@@ -227,25 +227,32 @@ public class SandboxDumpCore {
                 java.util.Enumeration<? extends java.util.zip.ZipEntry> en = zf.entries();
                 while (en.hasMoreElements()) {
                     java.util.zip.ZipEntry e = en.nextElement();
-                    byte[] data = readAll(zf.getInputStream(e));
-                    if (data == null) data = new byte[0];
-                    java.util.zip.ZipEntry ne = new java.util.zip.ZipEntry(e.getName());
                     boolean store = "resources.arsc".equals(e.getName())
                             || "AndroidManifest.xml".equals(e.getName());
+                    java.util.zip.ZipEntry ne;
                     if (store) {
-                        java.util.zip.CRC32 crc = new java.util.zip.CRC32();
-                        crc.update(data);
+                        if (e.getSize() < 0 || e.getCrc() < 0) continue; // 不可靠的 STORED，跳过该条目
+                        ne = new java.util.zip.ZipEntry(e.getName());
                         ne.setMethod(java.util.zip.ZipEntry.STORED);
-                        ne.setSize(data.length);
-                        ne.setCompressedSize(data.length);
-                        ne.setCrc(crc.getValue());
+                        ne.setSize(e.getSize());
+                        ne.setCompressedSize(e.getSize());
+                        ne.setCrc(e.getCrc());
                         ne.setTime(e.getTime());
                     } else {
+                        ne = new java.util.zip.ZipEntry(e.getName());
                         ne.setMethod(java.util.zip.ZipEntry.DEFLATED);
                         ne.setTime(e.getTime());
                     }
                     zos.putNextEntry(ne);
-                    zos.write(data);
+                    // 流式拷贝：大 APK 的 assets/so 不整块读进堆，避免 OOM 中断
+                    java.io.InputStream in = zf.getInputStream(e);
+                    try {
+                        byte[] buf = new byte[65536];
+                        int n;
+                        while ((n = in.read(buf)) != -1) zos.write(buf, 0, n);
+                    } finally {
+                        try { in.close(); } catch (Throwable ignored) { }
+                    }
                     zos.closeEntry();
                 }
             } finally {
@@ -284,7 +291,11 @@ public class SandboxDumpCore {
             return 0;
         }
         if (libDir == null) return 0;
-        if (!libDir.exists() && !libDir.mkdirs()) return 0;
+        try {
+            if (!libDir.exists() && !libDir.mkdirs()) return 0;
+        } catch (Throwable t) {
+            return 0;
+        }
         int copied = 0;
         String[] prefer = Process.is64Bit()
                 ? new String[]{"arm64-v8a", "armeabi-v7a", "armeabi"}
