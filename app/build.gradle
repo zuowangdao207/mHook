@@ -35,6 +35,11 @@ android {
         }
     }
 
+    buildFeatures {
+        // AGP 8 默认关闭 BuildConfig，共存版需要读 BuildConfig.APPLICATION_ID
+        buildConfig true
+    }
+
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_11
         targetCompatibility JavaVersion.VERSION_11
