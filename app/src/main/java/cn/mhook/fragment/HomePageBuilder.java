@@ -18,6 +18,8 @@ import java.util.ArrayList;
 import java.util.List;
 
 import cn.mhook.activity.DonateActivity;
+import cn.mhook.activity.DeShellActivity;
+import cn.mhook.activity.SignBypassActivity;
 import cn.mhook.activity.UserAgreementActivity;
 import cn.mhook.activity.ThanksActivity;import cn.mhook.activity.SandboxDumpActivity;
 import cn.mhook.activity.RootlessDumpActivity;
@@ -136,7 +138,12 @@ public class HomePageBuilder {
                         }));
                 list.add(new GlassItem("加固强度检测", "选APK自动加固检测+免root动态分析重打包+签名强度检测", R.drawable.ic_fix, blue, "脱修", orange, GlassItem.TYPE_NAV, new View.OnClickListener() {
                     @Override public void onClick(View v) {
-                        RxActivityTool.skipActivity(context, RootlessDumpActivity.class);
+                        RxActivityTool.skipActivity(context, DeShellActivity.class);
+                    }
+                }));
+                list.add(new GlassItem("签名强度检测", "判定签名方案与校验面，输出Lv.1~Lv.4与绕过手段", R.drawable.ic_shield, orange, "免root", orange, GlassItem.TYPE_NAV, new View.OnClickListener() {
+                    @Override public void onClick(View v) {
+                        RxActivityTool.skipActivity(context, SignBypassActivity.class);
                     }
                 }));
                 list.add(new GlassItem("应用保护", "多档位加固：混淆 / 抽取 / VMP / 反调试 / 自校验，支持自有签名",

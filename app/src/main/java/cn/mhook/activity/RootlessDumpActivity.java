@@ -29,6 +29,8 @@ import cn.mhook.widget.GlassToast;
 public class RootlessDumpActivity extends Activity {
 
     private static final int REQ_APK = 9100;
+    /** 外部（加固强度检测 / 签名强度检测）直接带入已选 APK 的绝对路径 */
+    public static final String EXTRA_APK_PATH = "apk_path";
 
     private TextView fileInfo, outLog, btnStart;
     private Uri apkUri;
@@ -86,6 +88,17 @@ public class RootlessDumpActivity extends Activity {
                 startPatch();
             }
         });
+
+        String pre = getIntent().getStringExtra(EXTRA_APK_PATH);
+        if (!TextUtils.isEmpty(pre)) {
+            File f = new File(pre);
+            if (f.isFile()) {
+                apkUri = Uri.fromFile(f);
+                apkName = f.getName();
+                fileInfo.setText("已选择：" + apkName);
+                log("已选择：" + pre);
+            }
+        }
     }
 
     @Override
