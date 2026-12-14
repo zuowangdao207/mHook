@@ -127,8 +127,14 @@ public final class FpaRepack {
         File soTmp = new File(work, "fpacore.so");
         boolean soOk = extractSelfEntry(ctx, "lib/arm64-v8a/libfpacore.so", soTmp);
         if (soOk) {
+            // 写进 lib/ 而不是 assets：安装时由系统解压/映射，运行时 System.loadLibrary 直接加载，
+            // 不再从 /data/.../cache 这种可写目录 dlopen，避开 vivo/OPPO 系「可写路径加载 so」的安全检测。
+            bigFiles.put("lib/arm64-v8a/libfpacore.so", soTmp);
+            // 同时留一份 assets 兜底：目标包若只有 32 位 lib/，arm64 的 so 不会被系统加载，
+            // 这时回退到「从 assets 解到 cache 再 System.load」的老路径。
             bigFiles.put(SO_ASSET, soTmp);
-            log.append("IO 重定向内核 fpacore.so ").append(soTmp.length() / 1024).append(" KB\n");
+            log.append("IO 重定向内核 fpacore.so ").append(soTmp.length() / 1024)
+               .append(" KB → lib/arm64-v8a/\n");
         } else {
             log.append("警告：mHook 自身没有 lib/arm64-v8a/libfpacore.so，本轮只做 Java 层过签（native 校验过不去）\n");
             assets.put(CFG_PATH, (hex + "\n" + pkg + "\n0\n0\n" + origFactory + "\n").getBytes("UTF-8"));

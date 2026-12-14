@@ -35,6 +35,11 @@ android {
         }
     }
 
+    androidResources {
+        // o.dat 就是整份原包，压着打会多付一次 inflate；STORED 时运行时是裸拷贝
+        noCompress 'dat'
+    }
+
     buildFeatures {
         // AGP 8 默认关闭 BuildConfig，共存版需要读 BuildConfig.APPLICATION_ID
         buildConfig true

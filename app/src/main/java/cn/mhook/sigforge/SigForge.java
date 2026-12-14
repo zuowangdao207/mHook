@@ -53,6 +53,7 @@ public final class SigForge {
     public static void installEarly() {
         if (sEarlyDone) return;
         sEarlyDone = true;
+        final long t0 = android.os.SystemClock.elapsedRealtime();
         try {
             android.content.pm.ApplicationInfo ai = selfAppInfo();
             if (ai == null) {
@@ -83,7 +84,9 @@ public final class SigForge {
             boolean cr = sFake != null && hookCreator();
             installCrashLog(ai);
             Log.i(TAG, "early " + pkg + " io=" + io + " creator=" + cr
-                    + " origFactory=" + sOrigFactory);
+                    + " origFactory=" + sOrigFactory
+                    + " cost=" + (android.os.SystemClock.elapsedRealtime() - t0) + "ms"
+                    + " src=" + ai.sourceDir);
         } catch (Throwable t) {
             Log.e(TAG, "installEarly 失败: " + t);
         }
@@ -174,18 +177,33 @@ public final class SigForge {
     }
 
     private static void copyFromApk(File apk, String entry, File dst) throws Exception {
+        long t0 = android.os.SystemClock.elapsedRealtime();
         try (java.util.zip.ZipFile zf = new java.util.zip.ZipFile(apk)) {
             java.util.zip.ZipEntry e = zf.getEntry(entry);
             if (e == null) throw new Exception("entry 不存在: " + entry);
             try (java.io.InputStream in = zf.getInputStream(e);
                  java.io.FileOutputStream fos = new java.io.FileOutputStream(dst)) {
-                byte[] buf = new byte[65536];
-                int n;
-                while ((n = in.read(buf)) != -1) fos.write(buf, 0, n);
+                // STORED 条目直接传文件字节，省掉 inflate；压缩条目才走流式解压
+                if (e.getMethod() == java.util.zip.ZipEntry.STORED) {
+                    long size = e.getSize();
+                    if (size > 0) {
+                        fos.getChannel().transferFrom(java.nio.channels.Channels.newChannel(in), 0, size);
+                    } else {
+                        byte[] buf = new byte[1024 * 1024];
+                        int n;
+                        while ((n = in.read(buf)) != -1) fos.write(buf, 0, n);
+                    }
+                } else {
+                    byte[] buf = new byte[1024 * 1024];
+                    int n;
+                    while ((n = in.read(buf)) != -1) fos.write(buf, 0, n);
+                }
             }
         }
         dst.setReadable(true, false);
-        dst.setExecutable(true, false);
+        if (dst.getName().endsWith(".so")) dst.setExecutable(true, false);
+        Log.i(TAG, "copyFromApk " + entry + " " + (dst.length() / 1024 / 1024) + "MB cost="
+                + (android.os.SystemClock.elapsedRealtime() - t0) + "ms");
     }
 
     private static long apkEntrySize(File apk, String entry) {
@@ -224,11 +242,25 @@ public final class SigForge {
                 return false;
             }
 
-            File so = new File(dir, "libfpacore.so");
-            long soLen = apkEntrySize(apkFile, SO_ASSET);
-            if (soLen <= 0) return false;
-            if (!so.exists() || so.length() != soLen) copyFromApk(apkFile, SO_ASSET, so);
-            System.load(so.getAbsolutePath());
+            // 1) 首选：so 已随重打包写进 lib/<abi>/，安装时由系统映射，loadLibrary 直接加载。
+            //    这条路径不产生「从可写目录 dlopen」，vivo/OPPO 的动态加载检测抓不到。
+            boolean libOk = false;
+            try {
+                System.loadLibrary("fpacore");
+                libOk = true;
+                Log.i(TAG, "loadLibrary(fpacore) ok");
+            } catch (Throwable t1) {
+                Log.w(TAG, "loadLibrary 失败，回退 assets 解压: " + t1);
+            }
+            // 2) 兜底：老包只有 assets/mhook_sigforge/fpacore.so
+            if (!libOk) {
+                File so = new File(dir, "libfpacore.so");
+                long soLen = apkEntrySize(apkFile, SO_ASSET);
+                if (soLen <= 0) return false;
+                if (!so.exists() || so.length() != soLen) copyFromApk(apkFile, SO_ASSET, so);
+                System.load(so.getAbsolutePath());
+                Log.i(TAG, "System.load(" + so.getAbsolutePath() + ") ok");
+            }
 
             String target = orig.getAbsolutePath();
             if (target.length() > self.length()) {
@@ -236,7 +268,8 @@ public final class SigForge {
                 return false;
             }
             boolean ok = fpa.core.NativeCalls.enable_io_redirect(self, target);
-            Log.i(TAG, "io_redirect " + ok + "\n  src=" + self + "\n  dst=" + target);
+            Log.i(TAG, "io_redirect " + ok + "\n  src=" + self + "\n  dst=" + target
+                    + "\n  probe=" + probeSelf(self));
             if (!ok) {
                 fpa.core.NativeCalls.enable_io_redirect_dobby(self, target);
                 Log.i(TAG, "io_redirect 降级 dobby");
@@ -245,6 +278,23 @@ public final class SigForge {
         } catch (Throwable t) {
             Log.e(TAG, "installIoRedirect(ai) 失败: " + t);
             return false;
+        }
+    }
+
+    /**
+     * 自检：重定向装好后再用 ZipFile 打开壳的 sourceDir。
+     * 如果 seccomp 生效，读到的其实是 o.apk，entry 数与壳不同。
+     * 这条日志能一句话判定「IO 重定向到底有没有接上」，不用猜。
+     */
+    private static String probeSelf(String self) {
+        try (java.util.zip.ZipFile zf = new java.util.zip.ZipFile(self)) {
+            int n = zf.size();
+            String first = "";
+            java.util.Enumeration<? extends java.util.zip.ZipEntry> en = zf.entries();
+            if (en.hasMoreElements()) first = en.nextElement().getName();
+            return "entries=" + n + " first=" + first;
+        } catch (Throwable t) {
+            return "probe失败:" + t;
         }
     }
 
