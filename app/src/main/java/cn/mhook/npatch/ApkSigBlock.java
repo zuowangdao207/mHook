@@ -1,94 +1,105 @@
 package cn.mhook.npatch;
 
+import java.io.ByteArrayInputStream;
 import java.io.File;
 import java.io.RandomAccessFile;
+import java.security.cert.CertificateFactory;
 
 /**
- * APK Signing Block（v2 / v3）解析：取出签名块里的第一张证书 DER。
+ * 从 APK Signing Block 里取签名证书（v2 / v3 都覆盖）。
  *
- * 现代 APK 基本都是 v2/v3 签名，META-INF 下没有 .RSA，DeShellRepack.readSelfSigHex 会读空。
- * 过签要伪造「原签名」，拿不到原证书整条链路就是空的，所以这里直接解二进制块。
+ * 定位签名块：
+ *   APK 布局是 [zip entries][APK Sig Block][Central Directory][EOCD]，
+ *   签名块不在文件尾（magic 后面还有 CD 和 EOCD）。所以：
+ *     1) 尾部找 EOCD "PK\5\6"（最多回退 64KB+22）
+ *     2) EOCD+16 读 cdOffset
+ *     3) magic 在 cdOffset-16，尾部 blockSize 在 cdOffset-24
+ *     4) 块首 = cdOffset - 8 - blockSize（size 字段不含自身 8 字节）
  *
- * 结构（官方 apksig）：
- *   [uint64 blockSize][id-value pairs...][uint64 blockSize]["APK Sig Block 42"]
- *   pair: uint64 len(含 id+value) + uint32 id + value
- *   id: 0x7109871a = v2, 0xf05368c0 = v3
- *   v2/v3 value: uint32 len(signers) + signer[]
- *   signer: uint32 len(signedData) + signedData + ...（v3 后面多 minSDK/maxSDK，不影响前两段）
- *   signedData: uint32 len(digests) + digests + uint32 len(certificates) + cert[]
- *   cert: uint32 len + DER
+ * 取证书：不解析 signer/signedData 的三层嵌套（结构细、易踩坑），
+ * 直接在块内扫「以 30 82 开头的长 SEQUENCE」，用 X509 CertificateFactory
+ * 真解一次，第一个能解出证书的就是 v2 的签名证书。
+ * 这样对 v2 / v3 / v3.1 / 厂商私有块都通用。
  */
 public final class ApkSigBlock {
 
     private static final byte[] MAGIC = "APK Sig Block 42".getBytes(java.nio.charset.StandardCharsets.US_ASCII);
-    private static final int ID_V2 = 0x7109871a;
-    private static final int ID_V3 = 0xf05368c0;
+    private static final byte[] EOCD = new byte[]{0x50, 0x4b, 0x05, 0x06};
+    private static final long MAX_BLOCK = 8L * 1024 * 1024;
 
     private ApkSigBlock() {
     }
 
-    /** v2 优先，其次 v3；都没有返回 null。 */
     public static byte[] firstCertificate(File apk) {
         try (RandomAccessFile raf = new RandomAccessFile(apk, "r")) {
             long len = raf.length();
-            if (len < 32) return null;
-            if (!hasMagic(raf, len)) return null;
-            long sizeFieldOff = len - 24;
-            raf.seek(sizeFieldOff);
-            long blockSize = readLongLE(raf);
-            long blockStart = sizeFieldOff - blockSize;
-            if (blockStart < 0) return null;
+            if (len < 128) return null;
+            long eocd = findEocd(raf, len);
+            if (eocd < 0) return null;
+            raf.seek(eocd + 16);
+            long cdOffset = readIntLE(raf) & 0xFFFFFFFFL;
+            if (cdOffset <= 0 || cdOffset >= len) return null;
 
-            byte[] v3 = null;
-            long pos = blockStart;
-            while (pos < sizeFieldOff) {
-                raf.seek(pos);
-                long pairLen = readLongLE(raf);
-                if (pairLen < 4 || pos + 8 + pairLen > sizeFieldOff) break;
-                int id = readIntLE(raf);
-                long valueLen = pairLen - 4;
-                long valueOff = pos + 12;
-                if (id == ID_V2) {
-                    byte[] d = parseSignerCerts(raf, valueOff, valueLen);
-                    if (d != null) return d;
-                } else if (id == ID_V3) {
-                    v3 = parseSignerCerts(raf, valueOff, valueLen);
-                }
-                pos += 8 + pairLen;
-            }
-            return v3;
+            long magicPos = cdOffset - 16;
+            if (magicPos < 0) return null;
+            raf.seek(magicPos);
+            byte[] m = new byte[16];
+            raf.readFully(m);
+            for (int i = 0; i < 16; i++) if (m[i] != MAGIC[i]) return null;
+
+            raf.seek(cdOffset - 24);
+            long blockSize = readLongLE(raf);
+            long start = cdOffset - 8 - blockSize;
+            if (start < 0 || blockSize <= 0 || blockSize > MAX_BLOCK) return null;
+
+            byte[] block = new byte[(int) (cdOffset - start)];
+            raf.seek(start);
+            raf.readFully(block);
+            return scanCert(block);
         } catch (Throwable t) {
             return null;
         }
     }
 
-    private static boolean hasMagic(RandomAccessFile raf, long len) throws Exception {
-        raf.seek(len - 16);
-        byte[] m = new byte[16];
-        raf.readFully(m);
-        for (int i = 0; i < 16; i++) if (m[i] != MAGIC[i]) return false;
-        return true;
+    private static byte[] scanCert(byte[] block) {
+        CertificateFactory cf;
+        try {
+            cf = CertificateFactory.getInstance("X.509");
+        } catch (Throwable t) {
+            return null;
+        }
+        for (int i = 0; i + 6 < block.length; i++) {
+            if ((block[i] & 0xFF) != 0x30) continue;
+            if ((block[i + 1] & 0xFF) != 0x82) continue;
+            int ln = ((block[i + 2] & 0xFF) << 8) | (block[i + 3] & 0xFF);
+            int total = 4 + ln;
+            if (total < 300 || total > 16384 || i + total > block.length) continue;
+            if ((block[i + 4] & 0xFF) != 0x30) continue;
+            byte[] der = new byte[total];
+            System.arraycopy(block, i, der, 0, total);
+            try {
+                cf.generateCertificate(new ByteArrayInputStream(der));
+                return der;
+            } catch (Throwable ignored) {
+            }
+        }
+        return null;
     }
 
-    private static byte[] parseSignerCerts(RandomAccessFile raf, long valueOff, long valueLen) throws Exception {
-        raf.seek(valueOff);
-        long signersLen = readIntLE(raf) & 0xFFFFFFFFL;
-        if (signersLen <= 0 || signersLen > valueLen) return null;
-        // 第一个 signer
-        long signedDataLen = readIntLE(raf) & 0xFFFFFFFFL;
-        if (signedDataLen <= 0) return null;
-        long signedDataStart = raf.getFilePointer();
-        // digests
-        long digestsLen = readIntLE(raf) & 0xFFFFFFFFL;
-        long p = signedDataStart + 4 + digestsLen;
-        raf.seek(p);
-        long certsLen = readIntLE(raf) & 0xFFFFFFFFL;
-        if (certsLen <= 0) return null;
-        long certLen = readIntLE(raf) & 0xFFFFFFFFL;
-        if (certLen <= 0 || certLen > 65536) return null;
-        byte[] der = new byte[(int) certLen];
-        raf.readFully(der);
-        return der;
+    private static long findEocd(RandomAccessFile raf, long len) throws Exception {
+        long max = Math.min(len, 65557 + 22);
+        byte[] tail = new byte[(int) max];
+        raf.seek(len - max);
+        raf.readFully(tail);
+        for (int i = tail.length - 22; i >= 0; i--) {
+            if (tail[i] == EOCD[0] && tail[i + 1] == EOCD[1]
+                    && tail[i + 2] == EOCD[2] && tail[i + 3] == EOCD[3]) {
+                // 校验 comment 长度自洽，避免命中 zip 内容里的假 EOCD
+                int clen = ((tail[i + 20] & 0xFF) | ((tail[i + 21] & 0xFF) << 8));
+                if (len - max + i + 22 + clen == len) return len - max + i;
+            }
+        }
+        return -1;
     }
 
     private static long readLongLE(RandomAccessFile raf) throws Exception {
@@ -110,5 +121,22 @@ public final class ApkSigBlock {
         StringBuilder sb = new StringBuilder(d.length * 2);
         for (byte b : d) sb.append(String.format(java.util.Locale.US, "%02x", b & 0xFF));
         return sb.toString();
+    }
+
+    /**
+     * 同样逻辑的纯内容版本：已知整份 APK 字节时使用（沙箱/多 dex 场景）。
+     */
+    public static String certHex(byte[] apk) {
+        try {
+            File tmp = File.createTempFile("apsig", ".apk");
+            try (java.io.FileOutputStream fos = new java.io.FileOutputStream(tmp)) {
+                fos.write(apk);
+            }
+            String h = certHex(tmp);
+            tmp.delete();
+            return h;
+        } catch (Throwable t) {
+            return "";
+        }
     }
 }
