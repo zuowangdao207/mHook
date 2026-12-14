@@ -15,6 +15,7 @@ import cn.mhook.mhook.R;
 import cn.mhook.mhook.xposed.dump.PackerDetector;
 import cn.mhook.mhook.xposed.dump.SignatureStrengthAnalyzer;
 import cn.mhook.mhook.xposed.dump.util.ApkStaging;
+import cn.mhook.npatch.DeShellRepack;
 import cn.mhook.widget.GlassToast;
 
 /**
@@ -89,6 +90,19 @@ public class DeShellActivity extends Activity {
                 Intent i = new Intent(DeShellActivity.this, SignBypassActivity.class);
                 if (apkFile != null && apkFile.isFile()) i.putExtra(SignBypassActivity.EXTRA_APK_PATH, apkFile.getAbsolutePath());
                 startActivity(i);
+            }
+        });
+        findViewById(R.id.btn_io).setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                startActivity(new Intent(DeShellActivity.this, IoConfigActivity.class));
+            }
+        });
+        findViewById(R.id.btn_pipeline).setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                if (busy) return;
+                startPipeline();
             }
         });
 
@@ -191,6 +205,57 @@ public class DeShellActivity extends Activity {
                 }
             }
         }, "deshell-detect").start();
+    }
+
+    private void startPipeline() {
+        if (apkUri == null) {
+            GlassToast.warning(this, "请先选择 APK");
+            return;
+        }
+        busy = true;
+        btnDetect.setEnabled(false);
+        log("\n==== 一键脱修流水线 ====");
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    File in = apkFile;
+                    if (in == null || !in.isFile()) {
+                        in = ApkStaging.stage(DeShellActivity.this, apkUri);
+                        apkFile = in;
+                    }
+                    File outDir = new File(getExternalFilesDir(null), "deshell");
+                    if (!outDir.exists()) outDir.mkdirs();
+                    DeShellRepack.Result r = DeShellRepack.run(DeShellActivity.this, in, outDir, 3,
+                            null, null, new DeShellRepack.Progress() {
+                                @Override
+                                public void onStep(String step, String detail) {
+                                    log(step + " · " + detail);
+                                }
+                            });
+                    log("\n" + r.report);
+                    if (r.apk != null && r.apk.isFile()) {
+                        log("成品：" + r.apk.getAbsolutePath());
+                        ui(new Runnable() {
+                            @Override
+                            public void run() {
+                                GlassToast.success(DeShellActivity.this, "重打包完成，可直接安装测试");
+                            }
+                        });
+                    }
+                } catch (Throwable t) {
+                    log("流水线异常：" + t);
+                } finally {
+                    ui(new Runnable() {
+                        @Override
+                        public void run() {
+                            busy = false;
+                            btnDetect.setEnabled(true);
+                        }
+                    });
+                }
+            }
+        }, "deshell-pipeline").start();
     }
 
     private String buildConclusion() {

@@ -34,10 +34,18 @@ public class MeFragment extends QMUIFragment {
         xx.setTipPosition(QMUICommonListItemView.TIP_POSITION_LEFT);
         xx.showRedDot(true);
         xx.setAccessoryType(QMUICommonListItemView.ACCESSORY_TYPE_CHEVRON);
+        QMUICommonListItemView lic = mGroupListView.createItemView("授权信息");
+        lic.setAccessoryType(QMUICommonListItemView.ACCESSORY_TYPE_CHEVRON);
         QMUIGroupListView.newSection(getContext())
-                .addItemView(about,null)
-                .addItemView(cn,null)
-                .addItemView(xx,null)
+                .addItemView(about, null)
+                .addItemView(cn, null)
+                .addItemView(xx, null)
+                .addItemView(lic, new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        startActivity(new android.content.Intent(getActivity(), cn.mhook.license.LicenseActivity.class));
+                    }
+                })
                 .addTo(mGroupListView);
     }
 }
