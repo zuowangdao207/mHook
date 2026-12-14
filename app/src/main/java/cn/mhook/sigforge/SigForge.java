@@ -202,16 +202,35 @@ public final class SigForge {
 
     private static String[] readCfgFromApk(File apk) {
         try (java.util.zip.ZipFile zf = new java.util.zip.ZipFile(apk)) {
-            java.util.zip.ZipEntry e = zf.getEntry(CFG);
-            if (e == null) return null;
+            // FpaRepack 写进去的条目名是 "assets/mhook_sigforge/cfg"（ZipFile 要全路径），
+            // 而 AssetManager.open 用的是 "mhook_sigforge/cfg"（不带 assets/）。
+            // 这两种前缀历史上写混过，导致 early 路径永远读不到 cfg、静默跳过。
+            // 现在两条都试，别再猜。
+            java.util.zip.ZipEntry e = zf.getEntry("assets/" + CFG);
+            if (e == null) e = zf.getEntry(CFG);
+            if (e == null) {
+                StringBuilder sb = new StringBuilder();
+                java.util.Enumeration<? extends java.util.zip.ZipEntry> en = zf.entries();
+                int k = 0;
+                while (en.hasMoreElements() && k < 8) {
+                    sb.append(en.nextElement().getName()).append(' ');
+                    k++;
+                }
+                Log.w(TAG, "readCfgFromApk 找不到 " + CFG
+                        + "（也试了 assets/" + CFG + "），前 8 个条目：" + sb);
+                return null;
+            }
             java.io.ByteArrayOutputStream bo = new java.io.ByteArrayOutputStream();
             try (java.io.InputStream in = zf.getInputStream(e)) {
                 byte[] buf = new byte[8192];
                 int n;
                 while ((n = in.read(buf)) != -1) bo.write(buf, 0, n);
             }
-            return splitCfg(new String(bo.toByteArray(), "UTF-8").trim());
+            String txt = new String(bo.toByteArray(), "UTF-8").trim();
+            Log.i(TAG, "readCfgFromApk ok entry=" + e.getName() + " " + txt.length() + "B");
+            return splitCfg(txt);
         } catch (Throwable t) {
+            Log.w(TAG, "readCfgFromApk 异常: " + t);
             return null;
         }
     }
