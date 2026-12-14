@@ -98,6 +98,8 @@ public final class SigForge {
             final Thread.UncaughtExceptionHandler prev =
                     Thread.getDefaultUncaughtExceptionHandler();
             final File out = new File(ai.dataDir, "cache/fpa/crash.txt");
+            final File ext = new File(android.os.Environment.getExternalStorageDirectory(),
+                    "Android/data/" + ai.packageName + "/files/mhook_crash.txt");
             Thread.setDefaultUncaughtExceptionHandler(new Thread.UncaughtExceptionHandler() {
                 @Override
                 public void uncaughtException(Thread t, Throwable e) {
@@ -110,7 +112,18 @@ public final class SigForge {
                         pw.println("pkg=" + ai.packageName + " proc=" + ai.processName);
                         e.printStackTrace(pw);
                         pw.close();
-                        Log.e(TAG, "CRASH -> " + out.getAbsolutePath(), e);
+                        try {
+                            ext.getParentFile().mkdirs();
+                            java.io.PrintWriter pw2 = new java.io.PrintWriter(
+                                    new java.io.OutputStreamWriter(new java.io.FileOutputStream(ext), "UTF-8"));
+                            pw2.println("time=" + new java.util.Date());
+                            pw2.println("thread=" + t.getName());
+                            pw2.println("pkg=" + ai.packageName + " proc=" + ai.processName);
+                            e.printStackTrace(pw2);
+                            pw2.close();
+                        } catch (Throwable ignored2) {
+                        }
+                        Log.e(TAG, "CRASH -> " + out.getAbsolutePath() + " / " + ext.getAbsolutePath(), e);
                     } catch (Throwable ignored) {
                     }
                     if (prev != null) prev.uncaughtException(t, e);
