@@ -376,7 +376,7 @@ public class SandboxDumpCore {
             } catch (Throwable ignored) { }
 
             StringBuilder sb = new StringBuilder();
-            int budget = 18;
+            int budget = 10;
             for (String l : p1) {
                 if (budget-- <= 0) break;
                 sb.append(l).append('\n');

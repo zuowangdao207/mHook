@@ -12,6 +12,7 @@ import android.os.Looper;
 import android.provider.MediaStore;
 import android.view.View;
 import android.widget.ScrollView;
+import android.widget.Toast;
 import android.widget.TextView;
 
 import java.io.BufferedOutputStream;
@@ -912,7 +913,7 @@ public class SandboxDumpActivity extends Activity {
         });
     }
 
-    /** 导出日志：优先发落盘的完整 logcat，其次发当前界面文本。 */
+    /** 复制 + 导出日志：先写剪贴板（长按粘贴即可），再弹分享面板。 */
     private void shareLog() {
         String text;
         try {
@@ -929,9 +930,15 @@ public class SandboxDumpActivity extends Activity {
             text = logBuffer.toString();
         }
         if (text == null || text.length() == 0) {
-            setStatus("暂无日志可导出");
+            Toast.makeText(this, "暂无日志可导出", Toast.LENGTH_SHORT).show();
             return;
         }
+        try {
+            android.content.ClipboardManager cm = (android.content.ClipboardManager)
+                    getSystemService(CLIPBOARD_SERVICE);
+            cm.setPrimaryClip(android.content.ClipData.newPlainText("mHook 沙箱日志", text));
+            Toast.makeText(this, "日志已复制到剪贴板（" + text.length() + " 字符）", Toast.LENGTH_SHORT).show();
+        } catch (Throwable ignored) { }
         Intent i = new Intent(Intent.ACTION_SEND);
         i.setType("text/plain");
         i.putExtra(Intent.EXTRA_SUBJECT, "mHook 沙箱日志");
