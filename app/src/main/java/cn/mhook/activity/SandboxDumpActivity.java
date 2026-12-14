@@ -544,7 +544,11 @@ public class SandboxDumpActivity extends Activity {
                                 public void run() {
                                     logLine("guest 判定：dump_log.txt " + (reached ? "存在（已进 Application.onCreate）" : "不存在（未进 Application.onCreate）"));
                                     logLine("guest 进程：" + ps);
+                                    String crash = SandboxDumpCore.crashBuffer(pkg);
                                     logLine("guest logcat：\n" + tail);
+                                    if (crash != null && crash.length() > 0) {
+                                        logLine("guest 崩溃栈：\n" + crash);
+                                    }
                                 }
                             });
                         }

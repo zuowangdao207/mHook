@@ -546,6 +546,55 @@ public class SandboxDumpCore {
         }
     }
 
+    /** guest 崩溃缓冲区：优先读 logcat -b crash，读不到退回 main 里第一个 FATAL 起的整段栈。 */
+    public static String crashBuffer(String pkg) {
+        StringBuilder out = new StringBuilder();
+        try {
+            java.lang.Process p = Runtime.getRuntime().exec(new String[]{"logcat", "-d", "-b", "crash", "-v", "time"});
+            java.io.BufferedReader br = new java.io.BufferedReader(new java.io.InputStreamReader(p.getInputStream()));
+            String line;
+            int kept = 0;
+            while ((line = br.readLine()) != null) {
+                if (kept >= 40) break;
+                if (line.contains("FATAL") || line.contains("Process:") || line.contains("Caused by")
+                        || line.contains("\tat ") || line.contains("Exception:")
+                        || (pkg != null && line.contains(pkg))) {
+                    out.append(line).append('\n');
+                    kept++;
+                }
+            }
+            try { br.close(); } catch (Throwable ignored) { }
+            try { p.destroy(); } catch (Throwable ignored) { }
+        } catch (Throwable ignored) { }
+        if (out.length() > 0) return out.toString().trim();
+        // crash 缓冲区读不到（部分 ROM 限制）：从 main 里抓第一个 FATAL 起的连续栈
+        try {
+            java.lang.Process p = Runtime.getRuntime().exec(new String[]{"logcat", "-d", "-v", "time", "-t", "800"});
+            java.io.BufferedReader br = new java.io.BufferedReader(new java.io.InputStreamReader(p.getInputStream()));
+            java.util.List<String> all = new java.util.ArrayList<>();
+            String line;
+            while ((line = br.readLine()) != null) all.add(line);
+            try { br.close(); } catch (Throwable ignored) { }
+            try { p.destroy(); } catch (Throwable ignored) { }
+            int fatalIdx = -1;
+            for (int i = 0; i < all.size(); i++) {
+                String l = all.get(i);
+                if (l.contains("FATAL EXCEPTION") || l.contains("E AndroidRuntime")) { fatalIdx = i; break; }
+            }
+            if (fatalIdx < 0) {
+                for (int i = 0; i < all.size(); i++) {
+                    if (all.get(i).contains("AndroidRuntime")) { fatalIdx = Math.max(0, i - 2); break; }
+                }
+            }
+            if (fatalIdx < 0) return "";
+            StringBuilder sb = new StringBuilder();
+            for (int i = fatalIdx; i < all.size() && i < fatalIdx + 40; i++) sb.append(all.get(i)).append('\n');
+            return sb.toString().trim();
+        } catch (Throwable t) {
+            return "";
+        }
+    }
+
     /** 只抓启动链相关行：AMS / BActivityThread / bind 阶段。 */
     public static String captureBindLog(String pkg) {
         try {
