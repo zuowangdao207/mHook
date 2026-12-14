@@ -323,7 +323,7 @@ public class SandboxDumpCore {
     /** 抓本进程可读的 logcat（同 UID 的 BlackBox Slog 都能读到），筛黑盒相关行。 */
     public static String captureLog(String pkg) {
         try {
-            Process p = Runtime.getRuntime().exec(new String[]{"logcat", "-d", "-v", "time", "-t", "800"});
+            java.lang.Process p = Runtime.getRuntime().exec(new String[]{"logcat", "-d", "-v", "time", "-t", "800"});
             java.io.BufferedReader br = new java.io.BufferedReader(
                     new java.io.InputStreamReader(p.getInputStream()));
             StringBuilder sb = new StringBuilder();
