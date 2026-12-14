@@ -116,7 +116,6 @@ extern "C" bool install_exit_guard() {
     return true;
 }
 
-extern "C" JNIEXPORT jboolean JNICALL
-Java_fpa_core_NativeCalls_nativeInstallExitGuard(JNIEnv *, jclass) {
+extern "C" JNIEXPORT jboolean JNICALL fpa_install_exit_guard_jni(JNIEnv *, jclass) {
     return install_exit_guard() ? JNI_TRUE : JNI_FALSE;
 }
