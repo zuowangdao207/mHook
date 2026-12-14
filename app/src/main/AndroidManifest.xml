@@ -88,11 +88,11 @@
 
         <provider
             android:name=".contentprovider.SuperContentProvider"
-            android:authorities="mHookData"
+            android:authorities="${applicationId}.mHookData"
             android:exported="true" />
         <provider
             android:name=".BuglyFileProvider"
-            android:authorities="cn.mhook.mhook.fileProvider"
+            android:authorities="${applicationId}.fileProvider"
             android:exported="false"
             android:grantUriPermissions="true">
             <meta-data

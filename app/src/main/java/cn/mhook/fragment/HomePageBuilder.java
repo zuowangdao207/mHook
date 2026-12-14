@@ -201,14 +201,6 @@ public class HomePageBuilder {
                         }
                     }));
         }
-        list.add(new GlassItem("检测更新", version, R.drawable.ic_fix, blue,
-                null, 0, GlassItem.TYPE_NAV, new View.OnClickListener() {
-                    @Override public void onClick(View v) {
-                        if (context instanceof android.app.Activity) {
-                            cn.mhook.update.UpdateManager.checkAndShow((android.app.Activity) context, true);
-                        }
-                    }
-                }));
         list.add(new GlassItem("AI设置", "模型地址 / Key / 参数", R.drawable.ic_setting, blue,
                 null, 0, GlassItem.TYPE_NAV, new View.OnClickListener() {
                     @Override public void onClick(View v) { RxActivityTool.skipActivity(context, cn.mhook.activity.ai.AiSettingActivity.class); }

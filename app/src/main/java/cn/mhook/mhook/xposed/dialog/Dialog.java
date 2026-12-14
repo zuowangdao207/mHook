@@ -45,7 +45,7 @@ public class Dialog {
                    viewId = view.getId();
                 }
 
-                String mPackageName="cn.mhook.mhook";
+                String mPackageName=cn.mhook.mhook.BuildConfig.APPLICATION_ID;
                 String mActivityName="cn.mhook.activity.DialogActivity";
                 JSONObject data = new JSONObject();
                 data.put("pkg",H.pkg);

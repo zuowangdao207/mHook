@@ -24,7 +24,7 @@ public class HookLoader implements IXposedHookLoadPackage, IXposedHookZygoteInit
     /**
      * 当前Xposed模块的包名,方便寻找apk文件
      */
-    private final static String modulePackageName = "cn.mhook.mhook";
+    private final static String modulePackageName = cn.mhook.mhook.BuildConfig.APPLICATION_ID;
 
     /**
      * 实际hook逻辑处理类

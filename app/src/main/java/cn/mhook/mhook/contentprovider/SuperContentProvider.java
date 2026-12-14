@@ -12,7 +12,7 @@ import androidx.annotation.Nullable;
 
 public class SuperContentProvider extends ContentProvider {
     private SQLiteDatabase db;
-    private static final String MAUTHORITIESNAME = "mHookData";
+    private static final String MAUTHORITIESNAME = cn.mhook.mhook.BuildConfig.APPLICATION_ID + ".mHookData";
     private static UriMatcher matcher = new UriMatcher(UriMatcher.NO_MATCH);
     private static final int print = 1;
     private static final int jsonCfg = 2;
