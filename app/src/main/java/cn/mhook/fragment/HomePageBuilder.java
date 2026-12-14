@@ -136,7 +136,7 @@ public class HomePageBuilder {
                         R.drawable.ic_analyze, pink, "AI", blue, GlassItem.TYPE_NAV, new View.OnClickListener() {
                             @Override public void onClick(View v) { RxActivityTool.skipActivity(context, AiActivity.class); }
                         }));
-                list.add(new GlassItem("加固强度检测", "选APK自动加固检测+免root动态分析重打包+签名强度检测", R.drawable.ic_fix, blue, "脱修", orange, GlassItem.TYPE_NAV, new View.OnClickListener() {
+                list.add(new GlassItem("脱修重打包", "FPA过签：提取原包证书→注入伪造dex→重签v1+v2+v3，重打包后能正常打开", R.drawable.ic_fix, blue, "脱修", orange, GlassItem.TYPE_NAV, new View.OnClickListener() {
                     @Override public void onClick(View v) {
                         RxActivityTool.skipActivity(context, DeShellActivity.class);
                     }
