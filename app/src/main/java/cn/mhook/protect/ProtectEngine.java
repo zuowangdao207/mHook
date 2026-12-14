@@ -296,7 +296,7 @@ public final class ProtectEngine {
         prog.log("⑧ 重打包 / 对齐 ...");
         File unsigned = new File(work, "protect_unsigned.apk");
         if (unsigned.exists()) unsigned.delete();
-        repackAndAlign(source, unsigned, newManifest, guardDex, null, extraAssets,
+        repackAndAlign(source, unsigned, newManifest, guardDex, null, extraAssets, null,
                 cfg.on("abi64"), cfg.on("dedup"), cfg.on("mem"), cfg.on("so_obf"), cfg.on("so_sig"),
                 cfg.on("slimupdate"), prog);
         prog.log("  对齐完成: " + (unsigned.length() / 1024 / 1024) + " MB");
@@ -1381,6 +1381,7 @@ public final class ProtectEngine {
     private static void repackAndAlign(File in, File out, byte[] newManifest, byte[] guardDex,
                                        java.util.List<byte[]> extraDexes,
                                        java.util.Map<String, byte[]> extraAssets,
+                                       java.util.Map<String, File> extraFiles,
                                        boolean onlyArm64, boolean dedup, boolean mem, boolean soObf, boolean soSig,
                                        boolean slim, IProgress prog) throws IOException {
         java.util.Map<String, String> dexHashes = mem ? new java.util.LinkedHashMap<>() : null;
@@ -1495,6 +1496,11 @@ public final class ProtectEngine {
                     writeEntry(zout, en.getKey(), en.getValue());
                 }
             }
+            if (extraFiles != null) {
+                for (java.util.Map.Entry<String, File> en : extraFiles.entrySet()) {
+                    writeEntryFromFile(zout, en.getKey(), en.getValue());
+                }
+            }
             if (dexHashes != null && !dexHashes.isEmpty()) {
                 StringBuilder sb = new StringBuilder();
                 for (java.util.Map.Entry<String, String> e : dexHashes.entrySet()) {
@@ -1513,6 +1519,18 @@ public final class ProtectEngine {
     }
 
     /** resources.arsc 必须 STORED + 4 字节对齐（targetSdk>=30）。 */
+    static void writeEntryFromFile(ZipOutputStream zout, String name, File src) throws IOException {
+        ZipEntry ne = new ZipEntry(name);
+        ne.setMethod(ZipEntry.DEFLATED);
+        zout.putNextEntry(ne);
+        try (java.io.FileInputStream fis = new java.io.FileInputStream(src)) {
+            byte[] buf = new byte[65536];
+            int n;
+            while ((n = fis.read(buf)) != -1) zout.write(buf, 0, n);
+        }
+        zout.closeEntry();
+    }
+
     static void alignStoreEntry(long pos, ZipEntry ne, String name) {
         if (!"resources.arsc".equals(name)) return;
         try {
@@ -1646,8 +1664,9 @@ public final class ProtectEngine {
     public static void repackForFpa(File in, File out, byte[] manifest,
                                     java.util.List<byte[]> extraDexes,
                                     java.util.Map<String, byte[]> extraAssets,
+                                    java.util.Map<String, File> extraFiles,
                                     boolean onlyArm64, IProgress prog) throws IOException {
-        repackAndAlign(in, out, manifest, null, extraDexes, extraAssets,
+        repackAndAlign(in, out, manifest, null, extraDexes, extraAssets, extraFiles,
                 onlyArm64, false, false, false, false, false, prog);
     }
 }

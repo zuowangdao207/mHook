@@ -35,6 +35,8 @@ public final class FpaRepack {
     }
 
     public static final String CFG_PATH = "assets/mhook_sigforge/cfg";
+    public static final String ORIG_ASSET = "assets/mhook_sigforge/o.apk";
+    public static final String SO_ASSET = "assets/mhook_sigforge/fpacore.so";
     public static final String PROVIDER = "cn.mhook.sigforge.SigForgeProvider";
     private static final String DEX_ASSET = "sigforge.dex";
 
@@ -104,13 +106,28 @@ public final class FpaRepack {
         }
 
         // 5 重打包
-        step(cb, log, "5/6 重打包对齐", "保留原 entry 压缩方式");
+        step(cb, log, "5/6 重打包对齐", "原包 + fpacore.so 走流式写入");
         Map<String, byte[]> assets = new HashMap<>();
-        assets.put(CFG_PATH, (hex + "\n" + pkg + "\n").getBytes("UTF-8"));
+        assets.put(CFG_PATH, (hex + "\n" + pkg + "\n1\n" + target.length() + "\n").getBytes("UTF-8"));
         List<byte[]> dexes = new ArrayList<>();
         dexes.add(forgeDex);
+
+        Map<String, File> bigFiles = new HashMap<>();
+        bigFiles.put(ORIG_ASSET, target);
+        File soTmp = new File(work, "fpacore.so");
+        boolean soOk = extractSelfEntry(ctx, "lib/arm64-v8a/libfpacore.so", soTmp);
+        if (soOk) {
+            bigFiles.put(SO_ASSET, soTmp);
+            log.append("IO 重定向内核 fpacore.so ").append(soTmp.length() / 1024).append(" KB\n");
+        } else {
+            log.append("警告：mHook 自身没有 lib/arm64-v8a/libfpacore.so，本轮只做 Java 层过签（native 校验过不去）\n");
+            assets.put(CFG_PATH, (hex + "\n" + pkg + "\n0\n").getBytes("UTF-8"));
+            bigFiles.remove(ORIG_ASSET);
+        }
+        log.append("原包 ").append(target.length() / 1024 / 1024).append(" MB 一并打入 assets（IO 重定向要读它）\n");
+
         File unsigned = new File(work, "fpa_unsigned.apk");
-        ProtectEngine.repackForFpa(target, unsigned, manifest, dexes, assets, false, new IProgress() {
+        ProtectEngine.repackForFpa(target, unsigned, manifest, dexes, assets, bigFiles, false, new IProgress() {
             @Override
             public void log(String s) {
                 if (cb != null) cb.onLog(s);
@@ -194,6 +211,23 @@ public final class FpaRepack {
         } catch (Throwable ignored) {
         }
         return "";
+    }
+
+    /** 从 mHook 自身 APK 里抽 lib/*.so（fpanative 模块编译产物会自动进 lib/）。 */
+    private static boolean extractSelfEntry(Context ctx, String entry, File dst) {
+        try (java.util.zip.ZipFile zf = new java.util.zip.ZipFile(ctx.getPackageCodePath())) {
+            java.util.zip.ZipEntry e = zf.getEntry(entry);
+            if (e == null) return false;
+            try (InputStream in = zf.getInputStream(e);
+                 FileOutputStream fos = new FileOutputStream(dst)) {
+                byte[] buf = new byte[65536];
+                int n;
+                while ((n = in.read(buf)) != -1) fos.write(buf, 0, n);
+            }
+            return dst.length() > 10000;
+        } catch (Throwable t) {
+            return false;
+        }
     }
 
     private static byte[] readAsset(Context ctx, String name) {

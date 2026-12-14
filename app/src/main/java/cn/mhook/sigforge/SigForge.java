@@ -9,6 +9,7 @@ import android.os.Parcelable;
 import android.util.Log;
 
 import java.io.ByteArrayOutputStream;
+import java.io.File;
 import java.io.InputStream;
 import java.lang.reflect.Field;
 import java.lang.reflect.InvocationHandler;
@@ -33,6 +34,8 @@ public final class SigForge {
 
     private static final String TAG = "SigForge";
     private static final String CFG = "mhook_sigforge/cfg";
+    private static final String ORIG_ASSET = "mhook_sigforge/o.apk";
+    private static final String SO_ASSET = "mhook_sigforge/fpacore.so";
 
     private static volatile boolean sInstalled = false;
     private static Signature[] sFake = null;
@@ -48,6 +51,18 @@ public final class SigForge {
             if (cfg == null) return;
             String hex = cfg[0];
             String pkg = cfg.length > 1 ? cfg[1] : "";
+            boolean wantIo = cfg.length > 2 && "1".equals(cfg[2]);
+            long origLen = 0;
+            if (cfg.length > 3) {
+                try { origLen = Long.parseLong(cfg[3].trim()); } catch (Throwable ignored) {}
+            }
+
+            // 顺序关键：IO 重定向必须先于任何 APK 读取，也要先于 PM 伪造
+            boolean io = false;
+            if (wantIo) {
+                io = installIoRedirect(ctx, origLen);
+            }
+
             if (hex.isEmpty()) {
                 Log.w(TAG, "cfg 无原始证书，" + pkg + " 跳过签名伪造");
                 return;
@@ -60,11 +75,106 @@ public final class SigForge {
             sFake = new Signature[]{new Signature(der)};
             boolean a = hookCreator();
             boolean b = hookPackageManager(ctx);
-            Log.i(TAG, pkg + " 签名伪造已装载 creator=" + a + " pm=" + b
+            Log.i(TAG, pkg + " 签名伪造已装载 creator=" + a + " pm=" + b + " io=" + io
                     + " cert=" + sha256Short(der));
         } catch (Throwable t) {
             Log.e(TAG, "install 失败: " + t);
         }
+    }
+
+    // ---------- 入口 0：native IO 重定向（让应用物理读到原 APK） ----------
+
+    /**
+     * 把「本补丁包 APK 路径」在 openat 层改写成 cache 下的原 APK。
+     * 目标应用的 native 代码自己去 open 自己的 apk 算摘要时，读到的是原始文件 → 摘要、签名全对。
+     *
+     * 约束：target 路径长度必须 <= source（native 侧原地覆写 path 缓冲区）。
+     * source = /data/app/~~<22>==/<pkg>-<22>==/base.apk ≈ len(pkg)+67
+     * target = /data/user/0/<pkg>/cache/fpa/o.apk      ≈ len(pkg)+27
+     * 恒成立。
+     */
+    private static boolean installIoRedirect(Context ctx, long wantLen) {
+        try {
+            String self = ctx.getApplicationInfo().sourceDir;
+            File dir = new File(ctx.getCacheDir(), "fpa");
+            if (!dir.exists() && !dir.mkdirs()) {
+                Log.w(TAG, "创建 " + dir + " 失败");
+                return false;
+            }
+            File orig = new File(dir, "o.apk");
+            long want = wantLen > 0 ? wantLen : assetSize(ctx, ORIG_ASSET);
+            if (want <= 0) {
+                Log.w(TAG, "无 " + ORIG_ASSET + "，跳过 IO 重定向");
+                return false;
+            }
+            if (!orig.exists() || orig.length() != want) {
+                copyAsset(ctx, ORIG_ASSET, orig);
+            }
+            if (orig.length() != want) {
+                Log.w(TAG, "原 APK 落地不完整 " + orig.length() + "/" + want);
+                return false;
+            }
+
+            File so = new File(dir, "libfpacore.so");
+            long soLen = assetSize(ctx, SO_ASSET);
+            if (soLen <= 0) {
+                Log.w(TAG, "无 " + SO_ASSET + "，跳过 IO 重定向");
+                return false;
+            }
+            if (!so.exists() || so.length() != soLen) {
+                copyAsset(ctx, SO_ASSET, so);
+            }
+            System.load(so.getAbsolutePath());
+
+            String target = orig.getAbsolutePath();
+            if (target.length() > self.length()) {
+                Log.w(TAG, "target 比 source 长，seccomp 改写会越界，放弃: "
+                        + target.length() + " > " + self.length());
+                return false;
+            }
+            boolean ok = fpa.core.NativeCalls.enable_io_redirect(self, target);
+            Log.i(TAG, "io_redirect " + ok + "\n  src=" + self + "\n  dst=" + target);
+            if (!ok) {
+                // seccomp 被禁（部分 ROM / 容器）时退到 dobby inline hook
+                fpa.core.NativeCalls.enable_io_redirect_dobby(self, target);
+                Log.i(TAG, "io_redirect 降级到 dobby");
+            }
+            return true;
+        } catch (Throwable t) {
+            Log.e(TAG, "installIoRedirect 失败: " + t);
+            return false;
+        }
+    }
+
+    /** 压缩条目的 available() 不准，用 openFd 拿真实长度（未压缩时可用），失败再逐字节数。 */
+    private static long assetSize(Context ctx, String name) {
+        try {
+            android.content.res.AssetFileDescriptor fd = ctx.getAssets().openFd(name);
+            long n = fd.getLength();
+            fd.close();
+            if (n > 0) return n;
+        } catch (Throwable ignored) {
+        }
+        try (java.io.InputStream in = ctx.getAssets().open(name)) {
+            byte[] buf = new byte[65536];
+            long n = 0;
+            int r;
+            while ((r = in.read(buf)) != -1) n += r;
+            return n;
+        } catch (Throwable t) {
+            return -1;
+        }
+    }
+
+    private static void copyAsset(Context ctx, String name, File dst) throws Exception {
+        try (java.io.InputStream in = ctx.getAssets().open(name);
+             java.io.FileOutputStream fos = new java.io.FileOutputStream(dst)) {
+            byte[] buf = new byte[65536];
+            int n;
+            while ((n = in.read(buf)) != -1) fos.write(buf, 0, n);
+        }
+        dst.setReadable(true, false);
+        dst.setExecutable(true, false);
     }
 
     // ---------- 入口 1：Parcelable.Creator ----------
@@ -230,7 +340,9 @@ public final class SigForge {
             String[] lines = s.split("\n");
             String hex = lines.length > 0 ? lines[0].trim() : "";
             String pkg = lines.length > 1 ? lines[1].trim() : "";
-            return new String[]{hex, pkg};
+            String flag = lines.length > 2 ? lines[2].trim() : "0";
+            String size = lines.length > 3 ? lines[3].trim() : "0";
+            return new String[]{hex, pkg, flag, size};
         } catch (Throwable t) {
             return null;
         }

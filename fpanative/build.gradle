@@ -1,0 +1,42 @@
+// FPA native 内核（libfpacore.so）：seccomp 用户态通知实现的 IO 重定向 + dobby inline hook。
+// 只负责「让目标进程物理读到原 APK」，PM 签名伪造在 Java 侧（cn.mhook.sigforge.SigForge）。
+apply plugin: 'com.android.library'
+
+android {
+    namespace 'cn.mhook.fpanative'
+    compileSdk 36
+    buildToolsVersion "36.1.0"
+    ndkVersion "27.0.12077973"
+
+    defaultConfig {
+        minSdkVersion 24
+        // 只出 64 位：seccomp SECCOMP_FILTER_FLAG_NEW_LISTENER 在 32 位上参数布局不同，
+        // 且 360 的 so 校验样本都是 arm64。
+        ndk {
+            abiFilters "arm64-v8a"
+        }
+        externalNativeBuild {
+            cmake {
+                cppFlags ""
+                arguments "-DFPA_EXPECTED_SIGN_CERT_SHA256="
+            }
+        }
+    }
+
+    externalNativeBuild {
+        cmake {
+            path file('src/main/cpp/CMakeLists.txt')
+            version '3.22.1'
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_11
+        targetCompatibility JavaVersion.VERSION_11
+    }
+
+    buildFeatures {
+        buildConfig false
+    }
+
+}
