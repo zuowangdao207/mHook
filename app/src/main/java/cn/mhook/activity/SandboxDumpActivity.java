@@ -442,7 +442,7 @@ public class SandboxDumpActivity extends Activity {
                         @Override
                         public void run() {
                             setStatus("步骤 3/4：应用已启动，正在加载 dex...");
-                            logLine("应用进程已启动，等待 dex 加载并开始分析...");
+                            logLine("应用进程已启动（" + lc.msg + "），等待 dex 加载并开始分析...");
                         }
                     });
                     pollDump(currentPkg);

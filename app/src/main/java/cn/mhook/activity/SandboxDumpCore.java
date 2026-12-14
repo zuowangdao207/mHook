@@ -507,6 +507,14 @@ public class SandboxDumpCore {
             if (cfg == null) {
                 return Outcome.fail("启动", "initProcess 返回 null：虚拟进程未创建（stub provider 未响应 binder）");
             }
+            // 显式触发 Application.onCreate：不依赖 launcher activity 解析
+            // （API 34 反射构造的 Package 没有组件表，getLaunchIntentForPackage 大概率返回 null）
+            boolean bound = false;
+            try {
+                bound = BlackBoxCore.get().bindApplication(pkg, pkg, 0);
+            } catch (Throwable t) {
+                bound = false;
+            }
             boolean launched = false;
             try {
                 launched = BlackBoxCore.get().launchApk(pkg, 0);
@@ -523,9 +531,9 @@ public class SandboxDumpCore {
                     }
                 } catch (Throwable ignored) { }
             }
-            String msg = "process=" + cfg.processName + ", launchApk=" + launched;
-            if (!launched) {
-                msg += "（未找到 launcher activity，Application 可能不会被创建）";
+            String msg = "process=" + cfg.processName + ", bindApplication=" + bound + ", launchApk=" + launched;
+            if (!bound && !launched) {
+                msg += "（两条触发路径都失败：guest 的 Application 不会创建）";
             }
             return new Outcome("启动", true, cfg.packageName != null ? cfg.packageName : pkg, msg);
         } catch (Throwable t) {
